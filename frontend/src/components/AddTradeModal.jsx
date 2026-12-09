@@ -131,30 +131,37 @@ const AddTradeModal = ({ isOpen, onClose, onSave, editData, isSaving }) => {
         setPreviewUrl(null);
     };
 
-    // Live calculated Risk:Reward Ratio preview
+    // Live calculated Risk:Reward, Pips & Outcome preview
     const calculatedMetrics = useMemo(() => {
         const entry = parseFloat(formData.entry_price);
         const sl = parseFloat(formData.stop_loss);
         const tp = parseFloat(formData.take_profit);
         const exit = parseFloat(formData.exit_price);
+        const lot = parseFloat(formData.lot_size) || 0.01;
         const isBuy = formData.buy_sell === 'BUY';
 
         let estimatedRR = null;
+        let riskDistance = null;
+        let rewardDistance = null;
         if (!isNaN(entry) && !isNaN(sl) && !isNaN(tp)) {
             const risk = isBuy ? (entry - sl) : (sl - entry);
             const reward = isBuy ? (tp - entry) : (entry - tp);
             if (risk > 0 && reward > 0) {
                 estimatedRR = (reward / risk).toFixed(2);
+                riskDistance = risk;
+                rewardDistance = reward;
             }
         }
 
         let realizedGain = null;
+        let outcome = null;
         if (!isNaN(entry) && !isNaN(exit)) {
             realizedGain = isBuy ? (exit - entry) : (entry - exit);
+            outcome = realizedGain > 0 ? 'WIN' : realizedGain < 0 ? 'LOSS' : 'BE';
         }
 
-        return { estimatedRR, realizedGain };
-    }, [formData.entry_price, formData.exit_price, formData.stop_loss, formData.take_profit, formData.buy_sell]);
+        return { estimatedRR, realizedGain, outcome, riskDistance, rewardDistance };
+    }, [formData.entry_price, formData.exit_price, formData.stop_loss, formData.take_profit, formData.buy_sell, formData.lot_size]);
 
     if (!isOpen) return null;
 
@@ -273,12 +280,35 @@ const AddTradeModal = ({ isOpen, onClose, onSave, editData, isSaving }) => {
                                 <input
                                     className="input-field"
                                     name="market_pair"
-                                    placeholder="e.g. BTCUSD or EURUSD"
+                                    placeholder="e.g. BTCUSD, XAUUSD, EURUSD"
                                     value={formData.market_pair}
                                     onChange={handleChange}
                                     required
                                     autoFocus
                                 />
+                                {/* Quick Instrument Chips */}
+                                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', marginTop: '0.45rem', alignItems: 'center' }}>
+                                    <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Quick Pick:</span>
+                                    {['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'NAS100', 'US30', 'BTCUSD'].map(p => (
+                                        <button
+                                            key={p}
+                                            type="button"
+                                            onClick={() => setFormData(prev => ({ ...prev, market_pair: p }))}
+                                            style={{
+                                                fontSize: '0.68rem',
+                                                padding: '0.15rem 0.45rem',
+                                                borderRadius: '4px',
+                                                background: formData.market_pair === p ? 'var(--primary-glow-subtle)' : 'var(--surface-200)',
+                                                border: `1px solid ${formData.market_pair === p ? 'var(--border-glow)' : 'var(--border-color)'}`,
+                                                color: formData.market_pair === p ? 'var(--primary-light)' : 'var(--text-secondary)',
+                                                cursor: 'pointer',
+                                                fontWeight: formData.market_pair === p ? '800' : '600'
+                                            }}
+                                        >
+                                            {p}
+                                        </button>
+                                    ))}
+                                </div>
                             </div>
 
                             <div>
@@ -368,6 +398,50 @@ const AddTradeModal = ({ isOpen, onClose, onSave, editData, isSaving }) => {
                                 <input className="input-field font-tabular" type="number" step="0.01" name="swap_fees" value={formData.swap_fees} onChange={handleChange} />
                             </div>
                         </div>
+
+                        {/* Live Calculated Metric Badges */}
+                        {(calculatedMetrics.estimatedRR || calculatedMetrics.outcome) && (
+                            <div style={{
+                                marginTop: '0.85rem',
+                                padding: '0.65rem 0.95rem',
+                                background: 'var(--surface-50)',
+                                border: '1px solid var(--border-color)',
+                                borderRadius: 'var(--radius-sm)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                flexWrap: 'wrap',
+                                gap: '0.75rem',
+                                fontSize: '0.76rem'
+                            }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                    <Calculator size={15} color="var(--primary-light)" />
+                                    <span style={{ fontWeight: '700', color: 'var(--text-muted)' }}>Real-Time Edge Preview:</span>
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+                                    {calculatedMetrics.estimatedRR && (
+                                        <span>R:R: <strong className="text-cyan font-tabular">1:{calculatedMetrics.estimatedRR}</strong></span>
+                                    )}
+                                    {calculatedMetrics.realizedGain !== null && (
+                                        <span>Points Delta: <strong className={`font-tabular ${calculatedMetrics.realizedGain >= 0 ? 'text-pos' : 'text-neg'}`}>
+                                            {calculatedMetrics.realizedGain >= 0 ? '+' : ''}{calculatedMetrics.realizedGain.toFixed(4)}
+                                        </strong></span>
+                                    )}
+                                    {calculatedMetrics.outcome && (
+                                        <span style={{
+                                            fontWeight: '800',
+                                            padding: '0.15rem 0.5rem',
+                                            borderRadius: '4px',
+                                            background: calculatedMetrics.outcome === 'WIN' ? 'var(--success-bg)' : calculatedMetrics.outcome === 'LOSS' ? 'var(--danger-bg)' : 'rgba(245, 158, 11, 0.12)',
+                                            color: calculatedMetrics.outcome === 'WIN' ? 'var(--success)' : calculatedMetrics.outcome === 'LOSS' ? 'var(--danger)' : 'var(--warning)',
+                                            border: `1px solid ${calculatedMetrics.outcome === 'WIN' ? 'rgba(16, 185, 129, 0.3)' : 'rgba(244, 63, 94, 0.3)'}`
+                                        }}>
+                                            Outcome: {calculatedMetrics.outcome}
+                                        </span>
+                                    )}
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                     {/* ─── Section 4: Strategy Playbook Tagging ─── */}

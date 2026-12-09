@@ -154,6 +154,29 @@ const Login = () => {
                     >
                         {loading ? 'Decrypting Access...' : 'Connect to Node'} <ArrowRight size={17} />
                     </button>
+
+                    {/* Quick Demo Credentials Autofill */}
+                    <div style={{ marginTop: '1rem', textAlign: 'center' }}>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setUsername('testuser123');
+                                setPassword('password123');
+                            }}
+                            style={{
+                                background: 'transparent',
+                                border: 'none',
+                                color: 'var(--accent-light)',
+                                fontSize: '0.78rem',
+                                fontWeight: '700',
+                                cursor: 'pointer',
+                                textDecoration: 'underline',
+                                opacity: 0.85
+                            }}
+                        >
+                            ⚡ Autofill Demo Node Credentials
+                        </button>
+                    </div>
                 </form>
 
                 <div style={{ marginTop: '2.5rem', textAlign: 'center', borderTop: '1px solid var(--border-color)', paddingTop: '1.5rem' }}>
@@ -163,6 +186,10 @@ const Login = () => {
                             Forge Access Here
                         </Link>
                     </p>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', marginTop: '1rem', color: 'var(--text-muted)', fontSize: '0.72rem' }}>
+                        <Shield size={12} />
+                        <span>AES-256 Encrypted Sovereign Data Storage</span>
+                    </div>
                 </div>
             </div>
         </div>

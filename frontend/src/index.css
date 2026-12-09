@@ -1488,3 +1488,68 @@ select.input-field option {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+/* ─── Institutional Financial Numbers & Edge Elements ─── */
+.font-tabular,
+.metric-val,
+.dash-metric-val,
+.dash-hero-pnl,
+.dash-stat-value,
+.dash-kpi-number,
+.prop-kpi-val,
+.trades-summary-value,
+.trades-pnl-text,
+.prop-day-pnl-text,
+.table-cell-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/* Refined Glow & Modern Focus */
+.glass-card {
+  position: relative;
+  border: 1px solid var(--border-color);
+  background: var(--surface-50);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.25s ease;
+}
+
+.glass-card:hover {
+  border-color: var(--border-bright);
+}
+
+/* Market Session Ticker Badge */
+.market-session-pill {
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.market-session-pill:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+
+/* Prop Risk Guard */
+.prop-risk-guard-card {
+  animation: fadeInOverlay 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Terminal Preview Card on Landing */
+.terminal-preview-card {
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
+}
+
+.terminal-preview-card:hover {
+  box-shadow: 0 35px 100px -20px rgba(0, 0, 0, 0.9), 0 0 50px rgba(99, 102, 241, 0.25) !important;
+}
+
+/* Quick View Filter Chips */
+.quick-view-chip {
+  transition: all 0.2s ease;
+}
+
+.quick-view-chip:hover {
+  transform: translateY(-1px);
+}
+
