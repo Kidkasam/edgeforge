@@ -1,5 +1,6 @@
 import React, { useEffect, useState, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { AccountProvider } from './context/AccountContext';
@@ -7,7 +8,11 @@ import Footer from './components/Footer';
 import Logo from './components/Logo';
 import Loader from './components/Loader';
 import AddTradeModal from './components/AddTradeModal';
+import MarketSessionTicker from './components/MarketSessionTicker';
+import ErrorBoundary from './components/ErrorBoundary';
 import { tradeService, warmupBackend } from './services/api';
+import { queryClient, invalidateTradingQueries } from './lib/queryClient';
+import { serializeTradePayload } from './lib/tradePayload';
 import {
   LayoutDashboard, History, LogOut, User,
   Menu, X, Sun, Moon, Zap, ChevronRight, Shield, Plus,
@@ -41,16 +46,42 @@ const Navigation = ({ onOpenAddTrade }) => {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
+  // Global keyboard shortcut to open trade logger anywhere
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        onOpenAddTrade?.();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onOpenAddTrade]);
+
   const closeSidebar = () => setIsSidebarOpen(false);
 
   return (
     <>
       <nav className={`glass-nav ${scrolled ? 'scrolled' : ''}`}>
         <div className="nav-inner">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '2.5rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '2rem' }}>
             <Link to="/" className="nav-brand" onClick={closeSidebar}>
               <Logo size={scrolled ? 30 : 34} />
-              <h1>EdgeForge</h1>
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <h1>EdgeForge</h1>
+                  <span style={{
+                    fontSize: '0.62rem',
+                    fontWeight: '800',
+                    padding: '0.1rem 0.35rem',
+                    borderRadius: '4px',
+                    background: 'var(--primary-glow-subtle)',
+                    color: 'var(--primary-light)',
+                    border: '1px solid rgba(99, 102, 241, 0.3)',
+                    letterSpacing: '0.04em'
+                  }}>PRO</span>
+                </div>
+              </div>
             </Link>
 
             <div className="desktop-only" style={{ alignItems: 'center', gap: '0.4rem' }}>
@@ -69,19 +100,17 @@ const Navigation = ({ onOpenAddTrade }) => {
               ) : (
                 <>
                   <a href="#features" className="nav-link">Infrastructure</a>
-                  <a href="#about" className="nav-link">Story</a>
+                  <a href="#about" className="nav-link">Benchmark</a>
                 </>
               )}
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-            {isAuthenticated && (
-              <div className="desktop-only nav-status-badge">
-                <span className="nav-pulse-dot" />
-                <span>Live Node</span>
-              </div>
-            )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            {/* Real-time Global Market Sessions Ticker */}
+            <div className="desktop-only">
+              <MarketSessionTicker />
+            </div>
 
             <button onClick={toggleTheme} className="theme-toggle" title="Toggle Theme" aria-label="Toggle Theme">
               {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
@@ -92,9 +121,20 @@ const Navigation = ({ onOpenAddTrade }) => {
                 <button
                   onClick={() => onOpenAddTrade?.()}
                   className="btn btn-primary desktop-only"
-                  style={{ padding: '0.45rem 1rem', fontSize: '0.82rem', gap: '0.4rem' }}
+                  style={{ padding: '0.45rem 1rem', fontSize: '0.82rem', gap: '0.45rem' }}
+                  title="Quick Log Trade (Shortcut: Ctrl+K)"
                 >
-                  <Plus size={15} strokeWidth={2.5} /> Log Trade
+                  <Plus size={15} strokeWidth={2.5} />
+                  <span>Log Trade</span>
+                  <kbd style={{
+                    fontSize: '0.64rem',
+                    padding: '0.1rem 0.35rem',
+                    borderRadius: '4px',
+                    background: 'rgba(0, 0, 0, 0.25)',
+                    border: '1px solid rgba(255, 255, 255, 0.2)',
+                    marginLeft: '0.2rem',
+                    fontFamily: 'monospace'
+                  }}>⌘K</kbd>
                 </button>
 
                 <button
@@ -163,6 +203,10 @@ const Navigation = ({ onOpenAddTrade }) => {
               <button onClick={closeSidebar} className="theme-toggle" style={{ border: 'none' }}>
                 <X size={19} />
               </button>
+            </div>
+
+            <div style={{ marginBottom: '1.5rem', display: 'flex', justifyContent: 'center' }}>
+              <MarketSessionTicker />
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', flex: 1 }}>
@@ -250,53 +294,10 @@ const AppContent = () => {
   const handleGlobalSaveTrade = async (tradeData) => {
     try {
       setIsSavingTrade(true);
-      const hasNewScreenshot = tradeData.screenshot instanceof File;
-      const ignoredFields = ['id', 'user', 'pips', 'profit_loss', 'risk_reward', 'risk_amount', 'is_winner', 'outcome', 'created_at', 'updated_at'];
-
-      let dataToSend;
-      if (hasNewScreenshot) {
-        const formData = new FormData();
-        for (const key in tradeData) {
-          if (ignoredFields.includes(key)) continue;
-          if (key === 'strategies') {
-            if (Array.isArray(tradeData[key])) {
-              tradeData[key].forEach(val => formData.append('strategies', val));
-            }
-          } else if (key === 'screenshot') {
-            if (tradeData[key] instanceof File) {
-              formData.append('screenshot', tradeData[key]);
-            }
-          } else {
-            const value = tradeData[key];
-            if (value !== '' && value !== null && value !== undefined) {
-              formData.append(key, value);
-            } else if (value === '' && ['commission', 'swap_fees'].includes(key)) {
-              formData.append(key, '0');
-            }
-          }
-        }
-        dataToSend = formData;
-      } else {
-        const jsonData = {};
-        for (const key in tradeData) {
-          if (ignoredFields.includes(key) || key === 'screenshot') continue;
-          if (key === 'strategies') {
-            jsonData[key] = Array.isArray(tradeData[key]) ? tradeData[key] : [];
-          } else {
-            const value = tradeData[key];
-            if (['entry_price', 'exit_price', 'stop_loss', 'take_profit', 'lot_size', 'commission', 'swap_fees'].includes(key)) {
-              jsonData[key] = (value === '' || value === null || value === undefined) ? (['commission', 'swap_fees'].includes(key) ? 0 : 0) : parseFloat(value);
-            } else {
-              jsonData[key] = value;
-            }
-          }
-        }
-        dataToSend = jsonData;
-      }
-
+      const dataToSend = serializeTradePayload(tradeData);
       await tradeService.createTrade(dataToSend);
       setIsGlobalModalOpen(false);
-      window.location.reload();
+      await invalidateTradingQueries();
     } catch (err) {
       console.error('Failed to save trade:', err);
       alert('Failed to save trade.');
@@ -337,20 +338,20 @@ const HomeLoader = ({ onOpenAddTrade }) => {
   return isAuthenticated ? <Dashboard onOpenAddTrade={onOpenAddTrade} /> : <Landing />;
 };
 
-import ErrorBoundary from './components/ErrorBoundary';
-
 function App() {
   return (
     <ErrorBoundary>
-      <AuthProvider>
-        <ThemeProvider>
-          <AccountProvider>
-            <Router>
-              <AppContent />
-            </Router>
-          </AccountProvider>
-        </ThemeProvider>
-      </AuthProvider>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <ThemeProvider>
+            <AccountProvider>
+              <Router>
+                <AppContent />
+              </Router>
+            </AccountProvider>
+          </ThemeProvider>
+        </AuthProvider>
+      </QueryClientProvider>
     </ErrorBoundary>
   );
 }

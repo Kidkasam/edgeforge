@@ -13,9 +13,22 @@ const MONTH_NAMES = [
 
 const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-export default function PropTradingCalendar({ trades = [], onOpenAddTrade }) {
+export default function PropTradingCalendar({
+    trades = [],
+    onOpenAddTrade,
+    currentDate: controlledDate,
+    onMonthChange,
+}) {
     const today = new Date();
-    const [currentDate, setCurrentDate] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
+    const [internalDate, setInternalDate] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
+    const currentDate = controlledDate || internalDate;
+    const setMonthDate = (nextDate) => {
+        if (onMonthChange) {
+            onMonthChange(nextDate);
+        } else {
+            setInternalDate(nextDate);
+        }
+    };
     const [selectedDayData, setSelectedDayData] = useState(null);
     const [selectedScreenshot, setSelectedScreenshot] = useState(null);
 
@@ -23,15 +36,15 @@ export default function PropTradingCalendar({ trades = [], onOpenAddTrade }) {
     const month = currentDate.getMonth();
 
     const goToPrevMonth = () => {
-        setCurrentDate(new Date(year, month - 1, 1));
+        setMonthDate(new Date(year, month - 1, 1));
     };
 
     const goToNextMonth = () => {
-        setCurrentDate(new Date(year, month + 1, 1));
+        setMonthDate(new Date(year, month + 1, 1));
     };
 
     const goToToday = () => {
-        setCurrentDate(new Date(today.getFullYear(), today.getMonth(), 1));
+        setMonthDate(new Date(today.getFullYear(), today.getMonth(), 1));
     };
 
     // Map trades by YYYY-MM-DD

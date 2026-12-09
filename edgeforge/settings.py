@@ -19,7 +19,11 @@ SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-ge5j#0lw=@3x7c6+_q$9z)!yv_
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv('DEBUG', 'False') == 'True'
 
-ALLOWED_HOSTS = ['edgeforge-ct0r.onrender.com', 'localhost', '127.0.0.1', '*']
+ALLOWED_HOSTS = [
+    h.strip()
+    for h in os.getenv('ALLOWED_HOSTS', 'edgeforge-ct0r.onrender.com,localhost,127.0.0.1,testserver').split(',')
+    if h.strip()
+]
 
 
 # Application definition
@@ -56,6 +60,7 @@ MIDDLEWARE = [
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework.authentication.TokenAuthentication',
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
         'rest_framework.authentication.SessionAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (

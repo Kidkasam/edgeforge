@@ -1,39 +1,23 @@
-import React, { useEffect, useState } from 'react';
-import { tradeService } from '../services/api';
+import React, { useState } from 'react';
+import { motion } from 'framer-motion';
 import PropTradingCalendar from '../components/PropTradingCalendar';
 import AccountSwitcher from '../components/AccountSwitcher';
-import { useAccount } from '../context/AccountContext';
 import Loader from '../components/Loader';
-import { motion } from 'framer-motion';
+import { useAccount } from '../context/AccountContext';
+import { useCalendarAnalytics } from '../features/analytics/hooks/useCalendarAnalytics';
 
 export default function CalendarPage({ onOpenAddTrade }) {
-    const [trades, setTrades] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const { selectedAccountType, selectedAccountName } = useAccount();
+    const today = new Date();
+    const [currentDate, setCurrentDate] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
+    const { accountParams } = useAccount();
 
-    const loadTrades = async () => {
-        try {
-            setLoading(true);
-            const accountParams = {};
-            if (selectedAccountType && selectedAccountType !== 'ALL') {
-                accountParams.account_type = selectedAccountType;
-            }
-            if (selectedAccountName && selectedAccountName !== 'ALL') {
-                accountParams.account_name = selectedAccountName;
-            }
+    const { data, isLoading } = useCalendarAnalytics({
+        year: currentDate.getFullYear(),
+        month: currentDate.getMonth() + 1,
+        accountParams,
+    });
 
-            const res = await tradeService.getTrades({ page_size: 500, ordering: '-trade_date', ...accountParams });
-            setTrades(res.results || []);
-        } catch (err) {
-            console.error('Failed to load trades for calendar:', err);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        loadTrades();
-    }, [selectedAccountType, selectedAccountName]);
+    const trades = data?.trades || [];
 
     return (
         <motion.div
@@ -44,10 +28,15 @@ export default function CalendarPage({ onOpenAddTrade }) {
             style={{ maxWidth: 'var(--container-max)', margin: '0 auto', padding: '1.5rem 1.5rem 3rem' }}
         >
             <AccountSwitcher className="calendar-account-switcher" />
-            {loading ? (
+            {isLoading ? (
                 <Loader text="Forging Prop Performance Calendar" fullScreen />
             ) : (
-                <PropTradingCalendar trades={trades} onOpenAddTrade={onOpenAddTrade} />
+                <PropTradingCalendar
+                    trades={trades}
+                    onOpenAddTrade={onOpenAddTrade}
+                    currentDate={currentDate}
+                    onMonthChange={setCurrentDate}
+                />
             )}
         </motion.div>
     );

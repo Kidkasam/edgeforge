@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { authService } from '../services/api';
+import { queryClient } from '../lib/queryClient';
 
 const AuthContext = createContext();
 
@@ -13,17 +14,19 @@ export const AuthProvider = ({ children }) => {
             setToken(null);
             setUsername(null);
             setIsAuthenticated(false);
+            queryClient.clear();
         };
         window.addEventListener('auth:expired', handleExpired);
         return () => window.removeEventListener('auth:expired', handleExpired);
     }, []);
 
-    const login = async (username, password) => {
-        const data = await authService.login(username, password);
+    const login = async (usernameInput, password) => {
+        const data = await authService.login(usernameInput, password);
         setToken(data.token);
-        setUsername(username);
+        setUsername(usernameInput);
         setIsAuthenticated(true);
-        localStorage.setItem('username', username);
+        localStorage.setItem('username', usernameInput);
+        queryClient.clear();
         return data;
     };
 
@@ -33,6 +36,7 @@ export const AuthProvider = ({ children }) => {
         setToken(newToken);
         setUsername(newUsername);
         setIsAuthenticated(!!newToken);
+        queryClient.clear();
     };
 
     const logout = () => {
@@ -41,6 +45,7 @@ export const AuthProvider = ({ children }) => {
         setUsername(null);
         setIsAuthenticated(false);
         localStorage.removeItem('username');
+        queryClient.clear();
     };
 
     const value = {

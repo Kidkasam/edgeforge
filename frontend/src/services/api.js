@@ -1,21 +1,18 @@
 import axios from 'axios';
 
 const getBaseURL = () => {
-    // Check if we are running locally or in production
     const host = window.location.hostname;
     if (host === 'localhost' || host === '127.0.0.1') {
         return 'http://localhost:8000/api/';
     }
-    // Production Render URL
     return 'https://edgeforge-ct0r.onrender.com/api/';
 };
 
 const api = axios.create({
     baseURL: getBaseURL(),
-    timeout: 45000, // Prevent hanging forever during cold starts
+    timeout: 45000,
 });
 
-// Response interceptor with graceful auth expiration recovery
 api.interceptors.response.use(
     (response) => response,
     (error) => {
@@ -25,10 +22,9 @@ api.interceptors.response.use(
             method: error.config?.method,
             status,
             data: error.response?.data,
-            message: error.message
+            message: error.message,
         });
 
-        // Clear invalid/expired token so user is not stuck in a broken loop
         if (status === 401 || status === 403) {
             const hadToken = !!localStorage.getItem('token');
             const isLoginAttempt = error.config?.url?.includes('auth/token/');
@@ -43,7 +39,6 @@ api.interceptors.response.use(
     }
 );
 
-// Request interceptor to attach auth token
 api.interceptors.request.use(
     (config) => {
         const token = localStorage.getItem('token');
@@ -55,7 +50,6 @@ api.interceptors.request.use(
     (error) => Promise.reject(error)
 );
 
-// Non-blocking background ping to spin up Render free tier if it is asleep
 export const warmupBackend = () => {
     try {
         const rootUrl = getBaseURL().replace('/api/', '/');
@@ -111,6 +105,48 @@ export const tradeService = {
     },
     bulkDeleteTrades: async (ids) => {
         const response = await api.post('trades/bulk-delete/', { ids });
+        return response.data;
+    },
+};
+
+export const analyticsService = {
+    getOverview: async (params) => {
+        const response = await api.get('overview/', { params });
+        return response.data;
+    },
+    getStatistics: async (params) => {
+        const response = await api.get('statistics/', { params });
+        return response.data;
+    },
+    getEquityCurve: async (params) => {
+        const response = await api.get('analytics/equity-curve/', { params });
+        return response.data;
+    },
+    getCalendarSummary: async (params) => {
+        const response = await api.get('analytics/calendar/', { params });
+        return response.data;
+    },
+    getRiskStatus: async (params) => {
+        const response = await api.get('analytics/risk-status/', { params });
+        return response.data;
+    },
+};
+
+export const accountService = {
+    getAccounts: async () => {
+        const response = await api.get('accounts/');
+        return response.data;
+    },
+    createAccount: async (data) => {
+        const response = await api.post('accounts/', data);
+        return response.data;
+    },
+    updateAccount: async (id, data) => {
+        const response = await api.patch(`accounts/${id}/`, data);
+        return response.data;
+    },
+    deleteAccount: async (id) => {
+        const response = await api.delete(`accounts/${id}/`);
         return response.data;
     },
 };

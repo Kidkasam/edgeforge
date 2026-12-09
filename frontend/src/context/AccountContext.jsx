@@ -1,5 +1,8 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { tradeService } from '../services/api';
+import { queryKeys, queryClient } from '../lib/queryClient';
+import { useAuth } from './AuthContext';
 
 const AccountContext = createContext();
 
@@ -12,17 +15,19 @@ export const ACCOUNT_TYPES = [
 ];
 
 export const getAccountConfig = (type) => {
-    return ACCOUNT_TYPES.find(a => a.key === type) || {
+    return ACCOUNT_TYPES.find((a) => a.key === type) || {
         key: type || 'PROP_FIRM',
         label: type || 'Prop Firm',
         code: type || 'PROP_FIRM',
         color: '#a855f7',
         icon: 'shield',
-        badge: 'Account'
+        badge: 'Account',
     };
 };
 
 export const AccountProvider = ({ children }) => {
+    const { isAuthenticated } = useAuth();
+
     const [selectedAccountType, setSelectedAccountTypeState] = useState(() => {
         return localStorage.getItem('edgeforge_selected_account_type') || 'ALL';
     });
@@ -31,40 +36,44 @@ export const AccountProvider = ({ children }) => {
         return localStorage.getItem('edgeforge_selected_account_name') || 'ALL';
     });
 
-    const [accountsSummary, setAccountsSummary] = useState([]);
-    const [combinedSummary, setCombinedSummary] = useState(null);
-    const [isLoadingSummary, setIsLoadingSummary] = useState(false);
-
-    const setSelectedAccountType = (type) => {
+    const setSelectedAccountType = useCallback((type) => {
         setSelectedAccountTypeState(type);
         localStorage.setItem('edgeforge_selected_account_type', type);
-    };
-
-    const setSelectedAccountName = (name) => {
-        setSelectedAccountNameState(name);
-        localStorage.setItem('edgeforge_selected_account_name', name);
-    };
-
-    const refreshAccountsSummary = useCallback(async () => {
-        const token = localStorage.getItem('token');
-        if (!token) return;
-        try {
-            setIsLoadingSummary(true);
-            const data = await tradeService.getAccountsSummary();
-            const list = Array.isArray(data) ? data : (data.individual || []);
-            const combined = data?.combined || null;
-            setAccountsSummary(list);
-            setCombinedSummary(combined);
-        } catch (err) {
-            console.error('Failed to load accounts summary:', err);
-        } finally {
-            setIsLoadingSummary(false);
-        }
     }, []);
 
-    useEffect(() => {
-        refreshAccountsSummary();
-    }, [refreshAccountsSummary]);
+    const setSelectedAccountName = useCallback((name) => {
+        setSelectedAccountNameState(name);
+        localStorage.setItem('edgeforge_selected_account_name', name);
+    }, []);
+
+    const { data, isFetching, refetch } = useQuery({
+        queryKey: queryKeys.accountsSummary(),
+        queryFn: tradeService.getAccountsSummary,
+        enabled: isAuthenticated,
+    });
+
+    const accountsSummary = useMemo(() => {
+        if (!data) return [];
+        return Array.isArray(data) ? data : (data.individual || []);
+    }, [data]);
+
+    const combinedSummary = data?.combined || null;
+
+    const accountParams = useMemo(() => {
+        const params = {};
+        if (selectedAccountType && selectedAccountType !== 'ALL') {
+            params.account_type = selectedAccountType;
+        }
+        if (selectedAccountName && selectedAccountName !== 'ALL') {
+            params.account_name = selectedAccountName;
+        }
+        return params;
+    }, [selectedAccountType, selectedAccountName]);
+
+    const refreshAccountsSummary = useCallback(async () => {
+        await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+        return refetch();
+    }, [refetch]);
 
     return (
         <AccountContext.Provider
@@ -73,10 +82,11 @@ export const AccountProvider = ({ children }) => {
                 setSelectedAccountType,
                 selectedAccountName,
                 setSelectedAccountName,
+                accountParams,
                 accountsSummary,
                 combinedSummary,
                 refreshAccountsSummary,
-                isLoadingSummary,
+                isLoadingSummary: isFetching,
                 getAccountConfig,
                 ACCOUNT_TYPES,
             }}

@@ -4,7 +4,7 @@ from django.contrib.auth.models import User
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.db.models import Count, Sum, Max
-from .models import Trade, Strategy, EmailVerification
+from .models import Trade, Strategy, EmailVerification, TradingAccount
 
 admin.site.site_header = "⚔️ EdgeForge Sovereign Engine"
 admin.site.site_title = "EdgeForge Institutional Admin"
@@ -309,3 +309,10 @@ class EmailVerificationAdmin(admin.ModelAdmin):
     list_display = ('user', 'verified', 'token', 'created_at')
     list_filter = ('verified',)
     search_fields = ('user__username', 'user__email', 'token')
+
+
+@admin.register(TradingAccount)
+class TradingAccountAdmin(admin.ModelAdmin):
+    list_display = ('name', 'user', 'account_type', 'starting_balance', 'daily_loss_limit', 'max_drawdown_limit', 'drawdown_mode', 'profit_target', 'is_active')
+    list_filter = ('account_type', 'drawdown_mode', 'is_active')
+    search_fields = ('name', 'user__username', 'firm_or_broker')

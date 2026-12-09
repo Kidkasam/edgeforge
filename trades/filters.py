@@ -1,6 +1,7 @@
 import django_filters
 from .models import Trade
 
+
 class TradeFilter(django_filters.FilterSet):
     date_from = django_filters.DateFilter(field_name='trade_date', lookup_expr='gte')
     date_to = django_filters.DateFilter(field_name='trade_date', lookup_expr='lte')
@@ -8,12 +9,16 @@ class TradeFilter(django_filters.FilterSet):
     strategy_id = django_filters.CharFilter(method='filter_strategy_id')
     session = django_filters.ChoiceFilter(field_name='trading_session', choices=Trade.SESSION_CHOICES)
     outcome = django_filters.ChoiceFilter(field_name='outcome', choices=Trade.OUTCOME_CHOICES)
+    account_id = django_filters.NumberFilter(field_name='account_id')
     account_type = django_filters.CharFilter(method='filter_account_type')
     account_name = django_filters.CharFilter(method='filter_account_name')
 
     class Meta:
         model = Trade
-        fields = ['buy_sell', 'trading_session', 'market_pair', 'session', 'outcome', 'strategies', 'account_type', 'account_name']
+        fields = [
+            'buy_sell', 'trading_session', 'market_pair', 'session',
+            'outcome', 'strategies', 'account_id', 'account_type', 'account_name',
+        ]
 
     def filter_account_type(self, queryset, name, value):
         if value and value.upper() != 'ALL':
@@ -36,5 +41,3 @@ class TradeFilter(django_filters.FilterSet):
             ids = [i.strip() for i in value.split(',')]
             return queryset.filter(strategies__id__in=ids).distinct()
         return queryset
-
-        
