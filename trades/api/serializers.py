@@ -97,10 +97,6 @@ class UserProfileUpdateSerializer(serializers.Serializer):
         return cleaned
 
 
-class DeleteAccountSerializer(serializers.Serializer):
-    password = serializers.CharField(write_only=True, required=True)
-
-
 class TradingAccountSerializer(serializers.ModelSerializer):
     class Meta:
         model = TradingAccount

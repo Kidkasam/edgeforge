@@ -12,7 +12,6 @@ from .api.analytics import (
 from .api.auth import (
     ChangePasswordAPIView,
     CsrfExemptSessionAuthentication,
-    DeleteAccountAPIView,
     ForgotPasswordAPIView,
     LoginAPIView,
     LogoutAPIView,
@@ -49,5 +48,4 @@ __all__ = [
     'VerifyEmailAPIView',
     'UserView',
     'UserExportAPIView',
-    'DeleteAccountAPIView',
 ]

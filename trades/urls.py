@@ -14,7 +14,6 @@ from .api.analytics import (
 )
 from .api.auth import (
     ChangePasswordAPIView,
-    DeleteAccountAPIView,
     ForgotPasswordAPIView,
     LoginAPIView,
     LogoutAPIView,
@@ -55,5 +54,4 @@ urlpatterns = [
     path('analytics/risk-status/', RiskStatusView.as_view(), name='analytics-risk-status'),
     path('user/', UserView.as_view(), name='user-profile'),
     path('user/export/', UserExportAPIView.as_view(), name='user-export'),
-    path('user/delete-account/', DeleteAccountAPIView.as_view(), name='user-delete-account'),
 ]

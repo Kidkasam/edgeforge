@@ -16,7 +16,7 @@ const TABS = [
     { key: 'identity', label: 'Identity & Preferences', Icon: User },
     { key: 'accounts', label: 'Accounts & Prop Rules', Icon: Shield },
     { key: 'security', label: 'Security & Sessions', Icon: KeyRound },
-    { key: 'data', label: 'Data & Account', Icon: Database },
+    { key: 'data', label: 'Data & Export', Icon: Database },
 ];
 
 export default function Profile() {

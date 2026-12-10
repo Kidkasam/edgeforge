@@ -203,10 +203,6 @@ export const userService = {
         const response = await api.get('user/export/');
         return response.data;
     },
-    deleteAccount: async (password) => {
-        const response = await api.post('user/delete-account/', { password });
-        return response.data;
-    },
 };
 
 export default api;

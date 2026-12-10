@@ -352,7 +352,7 @@ class PasswordResetAndAuthTests(APITestCase):
         self.assertIn('654321', kwargs['json']['html'])
         self.assertIn('token=abc', kwargs['json']['html'])
 
-    def test_profile_preferences_export_logout_and_delete(self):
+    def test_profile_preferences_export_and_logout(self):
         self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.token.key}')
 
         get_resp = self.client.get('/api/user/')
@@ -385,25 +385,10 @@ class PasswordResetAndAuthTests(APITestCase):
         self.assertIn('accounts', export_resp.data)
         self.assertIn('trades', export_resp.data)
 
-        # Wrong password rejected on delete
-        bad_del = self.client.post('/api/user/delete-account/', {'password': 'wrong'}, format='json')
-        self.assertEqual(bad_del.status_code, status.HTTP_400_BAD_REQUEST)
-
         # Logout revokes server token
         logout_resp = self.client.post('/api/auth/logout/')
         self.assertEqual(logout_resp.status_code, status.HTTP_200_OK)
         self.assertFalse(Token.objects.filter(key=self.token.key).exists())
-
-        # Re-auth and delete account cleanly
-        new_token = Token.objects.create(user=self.user)
-        self.client.credentials(HTTP_AUTHORIZATION=f'Token {new_token.key}')
-        del_resp = self.client.post(
-            '/api/user/delete-account/',
-            {'password': 'OldStrongPassword123!'},
-            format='json',
-        )
-        self.assertEqual(del_resp.status_code, status.HTTP_200_OK)
-        self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
 
 
 class MigrationRecoveryTests(TransactionTestCase):

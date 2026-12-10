@@ -38,9 +38,3 @@ export function useResendVerificationMutation() {
         mutationFn: () => authService.resendVerification(),
     });
 }
-
-export function useDeleteAccountMutation() {
-    return useMutation({
-        mutationFn: (password) => userService.deleteAccount(password),
-    });
-}

@@ -24,7 +24,6 @@ from ..services.password_reset import (
 )
 from .serializers import (
     ChangePasswordSerializer,
-    DeleteAccountSerializer,
     ForgotPasswordSerializer,
     ResetPasswordSerializer,
     StrategySerializer,
@@ -410,26 +409,3 @@ class UserExportAPIView(APIView):
             "strategies": strategies_data,
             "trades": trades_data,
         })
-
-
-class DeleteAccountAPIView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
-    authentication_classes = API_AUTH_CLASSES
-
-    @transaction.atomic
-    def post(self, request):
-        serializer = DeleteAccountSerializer(data=request.data)
-        if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-        user = request.user
-        if not user.check_password(serializer.validated_data['password']):
-            return Response(
-                {"error": "Password confirmation is incorrect."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        Token.objects.filter(user=user).delete()
-        logout(request)
-        user.delete()
-        return Response({"message": "Account permanently deleted."}, status=status.HTTP_200_OK)
