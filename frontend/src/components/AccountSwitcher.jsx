@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAccount, ACCOUNT_TYPES } from '../context/AccountContext';
 import {
-    Layers, Shield, FlaskConical, Swords, Sparkles,
+    Layers, Shield, FlaskConical, Swords, TrendingUp,
     CheckCircle2, AlertCircle, Info, ChevronDown, X
 } from 'lucide-react';
 
@@ -10,7 +10,7 @@ const ICONS = {
     shield: Shield,
     flask: FlaskConical,
     swords: Swords,
-    sparkles: Sparkles,
+    trending: TrendingUp,
 };
 
 export default function AccountSwitcher({ compact = false, className = '' }) {

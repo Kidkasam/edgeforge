@@ -91,7 +91,7 @@ export default function KpiGrid({ overview, winLossCounts, streakInfo }) {
                     <span>Record: <strong>{winLossCounts.wins}W / {winLossCounts.losses}L</strong></span>
                     {streakInfo.count > 0 && (
                         <span style={{ color: streakInfo.type === 'win' ? 'var(--success)' : 'var(--danger)', fontWeight: 'bold' }}>
-                            · {streakInfo.type === 'win' ? `🔥 ${streakInfo.count}W Streak` : `⚠️ ${streakInfo.count}L Streak`}
+                            · {streakInfo.count}{streakInfo.type === 'win' ? 'W Streak' : 'L Streak'}
                         </span>
                     )}
                 </div>

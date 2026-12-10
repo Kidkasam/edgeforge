@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAccount, ACCOUNT_TYPES } from '../context/AccountContext';
 import {
-    Shield, FlaskConical, Swords, Sparkles, Layers,
+    Shield, FlaskConical, Swords, Layers,
     TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight,
     CheckCircle2, Target, Trophy, Scale, LayoutGrid, Table as TableIcon,
     ChevronRight, ArrowRight
@@ -12,7 +12,7 @@ const ICONS = {
     PROP_FIRM: Shield,
     DEMO: FlaskConical,
     CHALLENGE: Swords,
-    LIVE: Sparkles,
+    LIVE: TrendingUp,
     ALL: Layers,
 };
 
@@ -322,7 +322,7 @@ export default function AccountsClassificationMatrix() {
                         <thead>
                             <tr>
                                 <th style={{ textAlign: 'left' }}>Performance Metric</th>
-                                <th style={{ color: '#818cf8' }}>🌐 Together (Combined)</th>
+                                <th style={{ color: '#818cf8' }}>Together (Combined)</th>
                                 {tableColumns.map(col => (
                                     <th
                                         key={col.key}

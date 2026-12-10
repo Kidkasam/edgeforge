@@ -53,13 +53,13 @@
   --card-shadow-hover: 0 24px 48px -12px rgba(0, 0, 0, 0.8);
 
   /* Layout Measurements */
-  --nav-height: 76px;
-  --nav-scrolled-height: 66px;
+  --nav-height: 68px;
+  --nav-scrolled-height: 60px;
   --container-max: 1400px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 18px;
-  --radius-xl: 24px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
 }
 
 [data-theme='light'] {
@@ -243,28 +243,14 @@ body {
   align-items: center;
   gap: 0.4rem;
   padding: 0.3rem 0.65rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-sm);
   background: rgba(16, 185, 129, 0.1);
-  border: 1px solid rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(16, 185, 129, 0.25);
   color: var(--success);
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
-}
-
-.nav-pulse-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--success);
-  box-shadow: 0 0 8px var(--success);
-  animation: pulseBeacon 2s infinite ease-in-out;
-}
-
-@keyframes pulseBeacon {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.4; transform: scale(0.85); }
 }
 
 .user-pill {
@@ -288,14 +274,13 @@ body {
 }
 
 .user-avatar {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
   background: linear-gradient(135deg, var(--primary), var(--accent));
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 0 10px var(--primary-glow);
 }
 
 .user-name {
@@ -459,23 +444,9 @@ select.input-field option {
   padding: 0.75rem;
 }
 
-/* ─── Shimmer & Glow Effects ─── */
+/* ─── Institutional Display Title ─── */
 .text-shimmer {
-  background: linear-gradient(135deg,
-      var(--text-primary) 0%,
-      var(--primary-light) 40%,
-      var(--accent-light) 70%,
-      var(--text-primary) 100%);
-  background-size: 250% auto;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: textShine 8s linear infinite;
-}
-
-@keyframes textShine {
-  0% { background-position: 0% center; }
-  100% { background-position: 250% center; }
+  color: var(--text-primary);
 }
 
 .hero-title {
@@ -651,7 +622,7 @@ select.input-field option {
   align-items: center;
   justify-content: center;
   padding: 0.1rem 0.45rem;
-  border-radius: 999px;
+  border-radius: 3px;
   font-size: 0.68rem;
   font-weight: 700;
   background: var(--surface-200);
@@ -1116,13 +1087,13 @@ select.input-field option {
   height: 6px;
   width: 100%;
   background: var(--surface-200);
-  border-radius: 999px;
+  border-radius: 2px;
   overflow: hidden;
 }
 
 .progress-bar-fill {
   height: 100%;
-  border-radius: 999px;
+  border-radius: 2px;
   transition: width 0.5s ease;
 }
 
@@ -1447,22 +1418,12 @@ select.input-field option {
   padding: 0.5rem 1rem;
   background: rgba(99, 102, 241, 0.08);
   border: 1px solid rgba(99, 102, 241, 0.25);
-  border-radius: 9999px;
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
   font-size: 0.8rem;
   font-weight: 500;
   max-width: 440px;
   animation: fadeIn 0.5s ease-out;
-}
-
-.cold-start-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--warning);
-  box-shadow: 0 0 8px var(--warning);
-  animation: coldStartPulse 1.5s ease-in-out infinite;
-  flex-shrink: 0;
 }
 
 .spin-icon {
@@ -1477,11 +1438,6 @@ select.input-field option {
 @keyframes sovereignSpinReverse {
   0% { transform: rotate(360deg); }
   100% { transform: rotate(0deg); }
-}
-
-@keyframes coldStartPulse {
-  0%, 100% { opacity: 0.4; transform: scale(0.9); }
-  50% { opacity: 1; transform: scale(1.25); }
 }
 
 @keyframes fadeIn {

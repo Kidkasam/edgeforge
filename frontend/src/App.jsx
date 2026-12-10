@@ -4,6 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { AccountProvider } from './context/AccountContext';
+import { ToastProvider, useToast } from './context/ToastContext';
 import Footer from './components/Footer';
 import Logo from './components/Logo';
 import Loader from './components/Loader';
@@ -16,21 +17,24 @@ import { serializeTradePayload } from './lib/tradePayload';
 import {
   LayoutDashboard, History, LogOut, User,
   Menu, X, Sun, Moon, Zap, ChevronRight, Shield, Plus,
-  TrendingUp, Sparkles, SlidersHorizontal, Calendar
+  TrendingUp, SlidersHorizontal, Calendar, Info
 } from 'lucide-react';
 
 // Code-split heavy page views so initial load is lightweight and instant
 const Login = lazy(() => import('./pages/Login'));
 const Register = lazy(() => import('./pages/Register'));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Trades = lazy(() => import('./pages/Trades'));
 const Landing = lazy(() => import('./pages/Landing'));
 const Profile = lazy(() => import('./pages/Profile'));
 const CalendarPage = lazy(() => import('./pages/CalendarPage'));
+const NotFound = lazy(() => import('./pages/NotFound'));
 
 const PrivateRoute = ({ children }) => {
   const { isAuthenticated } = useAuth();
-  return isAuthenticated ? children : <Navigate to="/login" />;
+  return isAuthenticated ? children : <Navigate to="/login" replace />;
 };
 
 const Navigation = ({ onOpenAddTrade }) => {
@@ -67,21 +71,7 @@ const Navigation = ({ onOpenAddTrade }) => {
           <div style={{ display: 'flex', alignItems: 'center', gap: '2rem' }}>
             <Link to="/" className="nav-brand" onClick={closeSidebar}>
               <Logo size={scrolled ? 30 : 34} />
-              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <h1>EdgeForge</h1>
-                  <span style={{
-                    fontSize: '0.62rem',
-                    fontWeight: '800',
-                    padding: '0.1rem 0.35rem',
-                    borderRadius: '4px',
-                    background: 'var(--primary-glow-subtle)',
-                    color: 'var(--primary-light)',
-                    border: '1px solid rgba(99, 102, 241, 0.3)',
-                    letterSpacing: '0.04em'
-                  }}>PRO</span>
-                </div>
-              </div>
+              <h1>EdgeForge</h1>
             </Link>
 
             <div className="desktop-only" style={{ alignItems: 'center', gap: '0.4rem' }}>
@@ -243,7 +233,7 @@ const Navigation = ({ onOpenAddTrade }) => {
                     <ChevronRight size={15} style={{ marginLeft: 'auto', opacity: 0.4 }} />
                   </a>
                   <a href="#about" className="nav-link" style={{ padding: '0.85rem 1rem' }} onClick={closeSidebar}>
-                    <Sparkles size={18} /><span>Story</span>
+                    <Info size={18} /><span>Overview</span>
                     <ChevronRight size={15} style={{ marginLeft: 'auto', opacity: 0.4 }} />
                   </a>
                   <Link to="/login" className="nav-link" style={{ padding: '0.85rem 1rem' }} onClick={closeSidebar}>
@@ -283,6 +273,7 @@ const Navigation = ({ onOpenAddTrade }) => {
 
 const AppContent = () => {
   const { isAuthenticated } = useAuth();
+  const toast = useToast();
   const [isGlobalModalOpen, setIsGlobalModalOpen] = useState(false);
   const [isSavingTrade, setIsSavingTrade] = useState(false);
 
@@ -298,9 +289,11 @@ const AppContent = () => {
       await tradeService.createTrade(dataToSend);
       setIsGlobalModalOpen(false);
       await invalidateTradingQueries();
+      toast.success('Trade logged to sovereign ledger.');
     } catch (err) {
       console.error('Failed to save trade:', err);
-      alert('Failed to save trade.');
+      const detail = err.response?.data ? Object.values(err.response.data).flat().join(' ') : '';
+      toast.error(detail || 'Failed to save trade.');
     } finally {
       setIsSavingTrade(false);
     }
@@ -313,10 +306,13 @@ const AppContent = () => {
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/" element={<HomeLoader onOpenAddTrade={() => setIsGlobalModalOpen(true)} />} />
           <Route path="/calendar" element={<PrivateRoute><CalendarPage onOpenAddTrade={() => setIsGlobalModalOpen(true)} /></PrivateRoute>} />
           <Route path="/trades" element={<PrivateRoute><Trades onOpenAddTrade={() => setIsGlobalModalOpen(true)} /></PrivateRoute>} />
           <Route path="/profile" element={<PrivateRoute><Profile /></PrivateRoute>} />
+          <Route path="*" element={<NotFound />} />
         </Routes>
       </Suspense>
       <Footer />
@@ -344,11 +340,13 @@ function App() {
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <ThemeProvider>
-            <AccountProvider>
-              <Router>
-                <AppContent />
-              </Router>
-            </AccountProvider>
+            <ToastProvider>
+              <AccountProvider>
+                <Router>
+                  <AppContent />
+                </Router>
+              </AccountProvider>
+            </ToastProvider>
           </ThemeProvider>
         </AuthProvider>
       </QueryClientProvider>

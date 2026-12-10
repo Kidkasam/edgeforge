@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import {
-    ArrowRight, Sparkles, Activity, TrendingUp, Target, Database,
+    ArrowRight, Activity, TrendingUp, Target, Database,
     Users, Shield, Check, Zap, BarChart3, Lock, Award, Flame,
     Clock, ChevronDown, CheckCircle2, XCircle, ArrowUpRight,
-    HelpCircle, Layers, Scale, Play, Laptop
+    HelpCircle, Layers, Scale, Play, Laptop, Terminal
 } from 'lucide-react';
 
 const PROP_FIRMS = [
@@ -78,24 +78,22 @@ export default function Landing() {
                     textAlign: 'center',
                     padding: '4rem 1rem 3rem'
                 }}>
-                    {/* Live Terminal Pill */}
                     <div style={{
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '0.5rem',
-                        padding: '0.35rem 0.95rem',
-                        borderRadius: '9999px',
+                        padding: '0.35rem 0.85rem',
+                        borderRadius: 'var(--radius-sm)',
                         background: 'var(--primary-glow-subtle)',
                         border: '1px solid rgba(99, 102, 241, 0.3)',
                         color: 'var(--primary-light)',
-                        fontSize: '0.78rem',
+                        fontSize: '0.76rem',
                         fontWeight: '800',
                         letterSpacing: '0.06em',
                         textTransform: 'uppercase',
                         marginBottom: '1.75rem',
-                        boxShadow: '0 0 20px rgba(99, 102, 241, 0.2)'
                     }}>
-                        <Sparkles size={14} /> Institutional Performance Engine v2.4
+                        <Terminal size={14} /> Institutional Performance Engine
                     </div>
 
                     <h1 className="hero-title text-shimmer" style={{
@@ -161,13 +159,9 @@ export default function Landing() {
                             gap: '0.75rem'
                         }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                                <div style={{ display: 'flex', gap: '6px' }}>
-                                    <span style={{ width: '11px', height: '11px', borderRadius: '50%', background: '#f43f5e', display: 'inline-block' }} />
-                                    <span style={{ width: '11px', height: '11px', borderRadius: '50%', background: '#f59e0b', display: 'inline-block' }} />
-                                    <span style={{ width: '11px', height: '11px', borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
-                                </div>
+                                <Terminal size={16} style={{ color: 'var(--primary-light)' }} />
                                 <span style={{ fontSize: '0.78rem', fontWeight: '800', color: 'var(--text-primary)', letterSpacing: '0.04em' }}>
-                                    EDGEFORGE LIVE TERMINAL // 100K EVALUATION ACCOUNT
+                                    EDGEFORGE TERMINAL // 100K EVALUATION ACCOUNT
                                 </span>
                             </div>
 
@@ -178,13 +172,13 @@ export default function Landing() {
                                     gap: '0.35rem',
                                     fontSize: '0.68rem',
                                     fontWeight: '800',
-                                    padding: '0.15rem 0.55rem',
-                                    borderRadius: '999px',
+                                    padding: '0.18rem 0.55rem',
+                                    borderRadius: 'var(--radius-sm)',
                                     background: 'rgba(16, 185, 129, 0.12)',
                                     color: 'var(--success)',
                                     border: '1px solid rgba(16, 185, 129, 0.25)'
                                 }}>
-                                    <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--success)' }} />
+                                    <CheckCircle2 size={12} />
                                     Phase 1: 100% Compliant
                                 </span>
                                 <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontFamily: "'JetBrains Mono', monospace" }}>
@@ -318,8 +312,8 @@ export default function Landing() {
                                     <h4 style={{ fontSize: '0.95rem', fontWeight: '800', color: 'var(--text-primary)', marginTop: '0.2rem' }}>
                                         Challenge Target Progress: $5,600 / $8,000
                                     </h4>
-                                    <div style={{ height: '8px', width: '100%', background: 'var(--surface-200)', borderRadius: '999px', margin: '0.65rem 0', overflow: 'hidden' }}>
-                                        <div style={{ height: '100%', width: '70%', background: 'linear-gradient(90deg, var(--primary), var(--accent))', borderRadius: '999px' }} />
+                                    <div style={{ height: '8px', width: '100%', background: 'var(--surface-200)', borderRadius: '2px', margin: '0.65rem 0', overflow: 'hidden' }}>
+                                        <div style={{ height: '100%', width: '70%', background: 'linear-gradient(90deg, var(--primary), var(--accent))', borderRadius: '2px' }} />
                                     </div>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
                                         <span>70% Milestone Reached</span>
@@ -356,8 +350,8 @@ export default function Landing() {
                     }}>
                         {PROP_FIRMS.map((firm, i) => (
                             <div key={i} style={{
-                                padding: '0.5rem 1.15rem',
-                                borderRadius: '999px',
+                                padding: '0.5rem 1rem',
+                                borderRadius: 'var(--radius-sm)',
                                 background: 'var(--surface-50)',
                                 border: '1px solid var(--border-color)',
                                 display: 'inline-flex',
@@ -368,7 +362,6 @@ export default function Landing() {
                                 color: 'var(--text-secondary)',
                                 transition: 'all 0.2s ease'
                             }}>
-                                <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--primary-light)' }} />
                                 <span style={{ color: 'var(--text-primary)' }}>{firm.name}</span>
                                 <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', borderLeft: '1px solid var(--border-color)', paddingLeft: '0.4rem' }}>{firm.type}</span>
                             </div>
@@ -630,8 +623,8 @@ export default function Landing() {
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: '0.45rem',
-                            padding: '0.3rem 0.85rem',
-                            borderRadius: '999px',
+                            padding: '0.3rem 0.75rem',
+                            borderRadius: 'var(--radius-sm)',
                             background: 'var(--primary-glow-subtle)',
                             color: 'var(--primary-light)',
                             fontSize: '0.76rem',

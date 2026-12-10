@@ -43,15 +43,15 @@ export default function OutcomeMatrixCard({ winRate, winLossCounts }) {
 
             <div className="dash-breakdown-row">
                 <div className="dash-pill-stat">
-                    <span className="dash-pill-stat-label"><span className="dash-dot dot-green" /> Wins</span>
+                    <span className="dash-pill-stat-label text-pos">Wins</span>
                     <span className="font-tabular font-bold">{winLossCounts.wins} ({winLossCounts.winPct}%)</span>
                 </div>
                 <div className="dash-pill-stat">
-                    <span className="dash-pill-stat-label"><span className="dash-dot dot-red" /> Losses</span>
+                    <span className="dash-pill-stat-label text-neg">Losses</span>
                     <span className="font-tabular font-bold">{winLossCounts.losses} ({winLossCounts.lossPct}%)</span>
                 </div>
                 <div className="dash-pill-stat">
-                    <span className="dash-pill-stat-label"><span className="dash-dot dot-amber" /> BE</span>
+                    <span className="dash-pill-stat-label text-amber">BE</span>
                     <span className="font-tabular font-bold">{winLossCounts.be} ({winLossCounts.bePct}%)</span>
                 </div>
             </div>

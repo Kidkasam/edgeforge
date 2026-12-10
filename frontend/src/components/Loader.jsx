@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Server, RefreshCw } from 'lucide-react';
+import { Server } from 'lucide-react';
 
-const Loader = ({ text = "Synchronizing Node", fullScreen = false }) => {
+const Loader = ({ text = 'Loading data', fullScreen = false }) => {
     const [isSlow, setIsSlow] = useState(false);
 
     useEffect(() => {
@@ -18,13 +18,13 @@ const Loader = ({ text = "Synchronizing Node", fullScreen = false }) => {
                     <div className="loader-inner-ring"></div>
                 </div>
             </div>
-            
+
             <div className="loader-text">{text}...</div>
 
             {isSlow && (
                 <div className="loader-cold-start-tip">
-                    <span className="cold-start-dot" />
-                    <span>Waking up cloud backend node from idle state. Ready in moments...</span>
+                    <Server size={14} style={{ color: 'var(--warning)', flexShrink: 0 }} />
+                    <span>Waking up backend server from idle state. Ready in moments...</span>
                 </div>
             )}
         </div>

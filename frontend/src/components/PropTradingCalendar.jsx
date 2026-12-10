@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import {
     Calendar as CalendarIcon, ChevronLeft, ChevronRight, TrendingUp, TrendingDown,
     Award, Flame, Shield, ArrowUpRight, ArrowDownRight, Eye, X, Plus,
-    Activity, Sparkles, Filter, CheckCircle2, AlertCircle, Clock
+    Activity, Filter, CheckCircle2, AlertCircle, Clock
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -241,7 +241,7 @@ export default function PropTradingCalendar({
                 <div className="prop-header-top">
                     <div className="prop-header-title-group">
                         <div className="prop-calendar-icon-badge">
-                            <CalendarIcon size={20} className="prop-calendar-pulse-icon" />
+                            <CalendarIcon size={20} />
                         </div>
                         <div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
@@ -418,7 +418,7 @@ export default function PropTradingCalendar({
                                                         )}
                                                     </div>
 
-                                                    {/* Mini Outcome Indicator Dots */}
+                                                    {/* Execution Outcome Ticks */}
                                                     <div className="prop-outcome-dots-strip">
                                                         {day.trades.slice(0, 5).map((t, tidx) => (
                                                             <span
@@ -796,7 +796,7 @@ export default function PropTradingCalendar({
                 }
                 .prop-win-progress-bar {
                     height: 4px;
-                    border-radius: 999px;
+                    border-radius: 2px;
                     background: rgba(255, 255, 255, 0.08);
                     overflow: hidden;
                     margin-top: 0.35rem;
@@ -804,7 +804,7 @@ export default function PropTradingCalendar({
                 .prop-win-progress-fill {
                     height: 100%;
                     background: linear-gradient(90deg, #06b6d4, #10b981);
-                    border-radius: 999px;
+                    border-radius: 2px;
                 }
 
                 /* ─── Calendar Matrix Grid ─── */
@@ -977,17 +977,15 @@ export default function PropTradingCalendar({
                     margin-top: 0.2rem;
                 }
                 .prop-dot {
-                    width: 6px;
-                    height: 6px;
-                    border-radius: 50%;
+                    width: 12px;
+                    height: 3px;
+                    border-radius: 1px;
                 }
                 .dot-win {
                     background: var(--success);
-                    box-shadow: 0 0 6px rgba(16, 185, 129, 0.8);
                 }
                 .dot-loss {
                     background: var(--danger);
-                    box-shadow: 0 0 6px rgba(244, 63, 94, 0.8);
                 }
                 .dot-be {
                     background: var(--warning);

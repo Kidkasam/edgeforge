@@ -14,7 +14,6 @@ const CustomChartTooltip = ({ active, payload, label }) => {
         return (
             <div className="dash-clean-tooltip">
                 <div className="dash-tooltip-header">
-                    <span className="dash-tooltip-dot" />
                     <span className="font-tabular font-bold">{data.label || data.month || data.date || label}</span>
                     {data.outcome && (
                         <span className={`dash-tooltip-pill ${data.outcome.toLowerCase()}`}>

@@ -52,14 +52,14 @@ class ErrorBoundary extends React.Component {
                         padding: '2.5rem',
                         background: '#0f111a',
                         border: '1px solid rgba(255, 255, 255, 0.12)',
-                        borderRadius: '20px',
+                        borderRadius: '8px',
                         textAlign: 'center',
                         boxShadow: '0 24px 64px rgba(0,0,0,0.8)'
                     }}>
                         <div style={{
                             width: '56px',
                             height: '56px',
-                            borderRadius: '16px',
+                            borderRadius: '6px',
                             background: 'rgba(99, 102, 241, 0.15)',
                             border: '1px solid rgba(99, 102, 241, 0.35)',
                             color: '#818cf8',

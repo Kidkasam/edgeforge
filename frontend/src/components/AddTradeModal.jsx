@@ -1,14 +1,16 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-    X, ChevronDown, ChevronUp, Plus, Sparkles,
+    X, ChevronDown, ChevronUp, Plus, FileEdit,
     TrendingUp, TrendingDown, Image as ImageIcon, Calculator,
     Shield, Check, Tag, FlaskConical, Swords, Layers
 } from 'lucide-react';
 import { strategyService } from '../services/api';
 import { useAccount } from '../context/AccountContext';
+import { useToast } from '../context/ToastContext';
 
 const AddTradeModal = ({ isOpen, onClose, onSave, editData, isSaving }) => {
-    const { selectedAccountType, accountsSummary, refreshAccountsSummary } = useAccount();
+    const { selectedAccountType, accountsSummary } = useAccount();
+    const toast = useToast();
 
     const getInitialAccountType = () => {
         if (selectedAccountType && selectedAccountType !== 'ALL') {
@@ -105,8 +107,9 @@ const AddTradeModal = ({ isOpen, onClose, onSave, editData, isSaving }) => {
             setFormData(prev => ({ ...prev, strategies: [...prev.strategies, created.id] }));
             setNewStrat({ name: '', description: '', category: '' });
             setIsAddingNewStrat(false);
+            toast.success(`Strategy "${created.name}" created.`);
         } catch (err) {
-            alert('Failed to forge strategy');
+            toast.error('Failed to create strategy.');
         } finally {
             setIsCreatingStrategy(false);
         }
@@ -121,12 +124,18 @@ const AddTradeModal = ({ isOpen, onClose, onSave, editData, isSaving }) => {
     const handleFileChange = (e) => {
         const file = e.target.files[0];
         if (file) {
+            if (previewUrl && previewUrl.startsWith('blob:')) {
+                URL.revokeObjectURL(previewUrl);
+            }
             setScreenshotFile(file);
             setPreviewUrl(URL.createObjectURL(file));
         }
     };
 
     const handleRemoveScreenshot = () => {
+        if (previewUrl && previewUrl.startsWith('blob:')) {
+            URL.revokeObjectURL(previewUrl);
+        }
         setScreenshotFile(null);
         setPreviewUrl(null);
     };
@@ -177,7 +186,7 @@ const AddTradeModal = ({ isOpen, onClose, onSave, editData, isSaving }) => {
                 <div className="trade-modal-header">
                     <div>
                         <div className="trade-modal-badge">
-                            <Sparkles size={13} />
+                            <FileEdit size={13} />
                             <span>{editData ? 'Update Ledger Node' : 'Record Execution'}</span>
                         </div>
                         <h2 className="trade-modal-title">
@@ -581,7 +590,7 @@ const AddTradeModal = ({ isOpen, onClose, onSave, editData, isSaving }) => {
                             className="btn btn-primary"
                             style={{ flex: 2, padding: '0.95rem', fontSize: '0.92rem' }}
                         >
-                            {isSaving ? 'Synchronizing Node... ⚡' : (editData ? 'Broadcast Updates' : 'Commit Trade to Ledger')}
+                            {isSaving ? 'Saving Trade...' : (editData ? 'Update Trade' : 'Save Trade')}
                         </button>
                         <button
                             type="button"
@@ -637,7 +646,7 @@ const AddTradeModal = ({ isOpen, onClose, onSave, editData, isSaving }) => {
                     align-items: center;
                     gap: 0.35rem;
                     padding: 0.2rem 0.6rem;
-                    border-radius: 9999px;
+                    border-radius: var(--radius-sm);
                     background: var(--primary-glow-subtle);
                     color: var(--primary-light);
                     font-size: 0.7rem;
@@ -798,7 +807,7 @@ const AddTradeModal = ({ isOpen, onClose, onSave, editData, isSaving }) => {
                     color: #fff;
                     width: 28px;
                     height: 28px;
-                    border-radius: 50%;
+                    border-radius: var(--radius-sm);
                     display: flex;
                     align-items: center;
                     justify-content: center;

@@ -22,7 +22,7 @@ const DeleteConfirmModal = ({ isOpen, onClose, onConfirm, tradeName, isDeleting,
                     <div style={{
                         width: '56px',
                         height: '56px',
-                        borderRadius: '16px',
+                        borderRadius: 'var(--radius-md)',
                         background: 'var(--danger-bg)',
                         border: '1px solid rgba(244, 63, 94, 0.3)',
                         display: 'flex',

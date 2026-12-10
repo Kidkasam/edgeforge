@@ -4,8 +4,6 @@ import { motion } from 'framer-motion';
 const MotionDiv = motion.div;
 
 export default function PairLeaderboardCard({ pairPerformance = [] }) {
-    const medals = ['🥇', '🥈', '🥉'];
-
     return (
         <MotionDiv
             className="glass-card dash-grid-card"
@@ -27,7 +25,9 @@ export default function PairLeaderboardCard({ pairPerformance = [] }) {
                         return (
                             <div key={p.pair} className="dash-pair-item">
                                 <div className="dash-pair-left">
-                                    <span className="dash-pair-rank">{i < 3 ? medals[i] : `#${i + 1}`}</span>
+                                    <span className="dash-pair-rank font-tabular" style={{ color: 'var(--text-muted)', fontWeight: '800', fontSize: '0.78rem' }}>
+                                        #{i + 1}
+                                    </span>
                                     <div>
                                         <span className="dash-pair-name font-bold">{p.pair}</span>
                                         <span className="dash-pair-sub font-tabular">{p.wins}W / {p.losses}L · {p.trades} trades</span>

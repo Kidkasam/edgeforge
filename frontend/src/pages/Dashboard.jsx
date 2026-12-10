@@ -96,13 +96,8 @@ export default function Dashboard({ onOpenAddTrade }) {
         <div className="dash-container">
             <div className="dash-top-bar">
                 <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                        <h1 className="dash-page-title">Executive Performance Terminal</h1>
-                        <span className="dash-live-badge">
-                            <span className="dash-live-dot" /> Live Node
-                        </span>
-                    </div>
-                    <p className="dash-page-desc">Institutional risk metrics, trade intelligence & sovereign tracking</p>
+                    <h1 className="dash-page-title">Performance Terminal</h1>
+                    <p className="dash-page-desc">Institutional risk metrics, execution telemetry & multi-account tracking</p>
                 </div>
 
                 <div className="dash-top-actions">

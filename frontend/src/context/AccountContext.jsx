@@ -11,7 +11,7 @@ export const ACCOUNT_TYPES = [
     { key: 'PROP_FIRM', label: 'Prop Firm', code: 'PROP_FIRM', color: '#a855f7', icon: 'shield', badge: 'Prop Evaluation / Funded' },
     { key: 'DEMO', label: 'Demo Test', code: 'DEMO', color: '#06b6d4', icon: 'flask', badge: 'Forward-Test / Paper' },
     { key: 'CHALLENGE', label: 'Friend Challenge', code: 'CHALLENGE', color: '#f59e0b', icon: 'swords', badge: 'Competitions & Challenges' },
-    { key: 'LIVE', label: 'Live Personal', code: 'LIVE', color: '#10b981', icon: 'sparkles', badge: 'Personal Capital' },
+    { key: 'LIVE', label: 'Live Personal', code: 'LIVE', color: '#10b981', icon: 'trending', badge: 'Personal Capital' },
 ];
 
 export const getAccountConfig = (type) => {

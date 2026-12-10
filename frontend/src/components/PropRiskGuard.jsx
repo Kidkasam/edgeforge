@@ -82,7 +82,7 @@ export default function PropRiskGuard({ accountName = '' }) {
                             style={{
                                 width: '36px',
                                 height: '36px',
-                                borderRadius: '10px',
+                                borderRadius: 'var(--radius-sm)',
                                 background: isBreached ? 'rgba(244, 63, 94, 0.15)' : 'rgba(99, 102, 241, 0.15)',
                                 border: `1px solid ${isBreached ? 'rgba(244, 63, 94, 0.3)' : 'rgba(99, 102, 241, 0.3)'}`,
                                 display: 'flex',
@@ -138,7 +138,7 @@ export default function PropRiskGuard({ accountName = '' }) {
                                 alignItems: 'center',
                                 gap: '0.4rem',
                                 padding: '0.25rem 0.65rem',
-                                borderRadius: '9999px',
+                                borderRadius: 'var(--radius-sm)',
                                 fontSize: '0.72rem',
                                 fontWeight: '800',
                                 letterSpacing: '0.04em',
@@ -216,13 +216,13 @@ export default function PropRiskGuard({ accountName = '' }) {
                             </span>
                         </div>
 
-                        <div style={{ height: '6px', width: '100%', background: 'var(--surface-200)', borderRadius: '999px', overflow: 'hidden' }}>
+                        <div style={{ height: '6px', width: '100%', background: 'var(--surface-200)', borderRadius: '2px', overflow: 'hidden' }}>
                             <div
                                 style={{
                                     height: '100%',
                                     width: `${metrics.daily_loss_percent || 0}%`,
                                     background: metrics.daily_loss_percent > 70 ? 'var(--danger)' : metrics.daily_loss_percent > 30 ? 'var(--warning)' : 'var(--success)',
-                                    borderRadius: '999px',
+                                    borderRadius: '2px',
                                     transition: 'width 0.4s ease',
                                 }}
                             />
@@ -268,13 +268,13 @@ export default function PropRiskGuard({ accountName = '' }) {
                             </span>
                         </div>
 
-                        <div style={{ height: '6px', width: '100%', background: 'var(--surface-200)', borderRadius: '999px', overflow: 'hidden' }}>
+                        <div style={{ height: '6px', width: '100%', background: 'var(--surface-200)', borderRadius: '2px', overflow: 'hidden' }}>
                             <div
                                 style={{
                                     height: '100%',
                                     width: `${metrics.max_drawdown_percent || 0}%`,
                                     background: metrics.max_drawdown_percent > 70 ? 'var(--danger)' : 'var(--accent)',
-                                    borderRadius: '999px',
+                                    borderRadius: '2px',
                                     transition: 'width 0.4s ease',
                                 }}
                             />
@@ -320,13 +320,13 @@ export default function PropRiskGuard({ accountName = '' }) {
                             </span>
                         </div>
 
-                        <div style={{ height: '6px', width: '100%', background: 'var(--surface-200)', borderRadius: '999px', overflow: 'hidden' }}>
+                        <div style={{ height: '6px', width: '100%', background: 'var(--surface-200)', borderRadius: '2px', overflow: 'hidden' }}>
                             <div
                                 style={{
                                     height: '100%',
                                     width: `${metrics.profit_target_progress || 0}%`,
                                     background: 'linear-gradient(90deg, var(--primary), var(--accent))',
-                                    borderRadius: '999px',
+                                    borderRadius: '2px',
                                     transition: 'width 0.4s ease',
                                 }}
                             />

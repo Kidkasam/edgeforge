@@ -4,11 +4,11 @@ from django.contrib.auth.models import User
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.db.models import Count, Sum, Max
-from .models import Trade, Strategy, EmailVerification, TradingAccount
+from .models import Trade, Strategy, EmailVerification, TradingAccount, PasswordResetToken
 
-admin.site.site_header = "⚔️ EdgeForge Sovereign Engine"
+admin.site.site_header = "EdgeForge Performance Engine"
 admin.site.site_title = "EdgeForge Institutional Admin"
-admin.site.index_title = "Sovereign Trade Management & Intelligence"
+admin.site.index_title = "Trade Management & Analytics"
 
 
 # ─── Custom filter: Has Journaled? ───
@@ -18,8 +18,8 @@ class HasJournaledListFilter(admin.SimpleListFilter):
 
     def lookups(self, request, model_admin):
         return (
-            ('yes', '✅ Has Journaled'),
-            ('no', '❌ No Trades Yet'),
+            ('yes', 'Has Journaled'),
+            ('no', 'No Trades Yet'),
         )
 
     def queryset(self, request, queryset):
@@ -118,16 +118,16 @@ class CustomUserAdmin(UserAdmin):
                     '<span style="color: #10b981; background: rgba(16,185,129,0.15); '
                     'padding: 3px 10px; border-radius: 12px; font-weight: 700; font-size: 11px; '
                     'border: 1px solid rgba(16,185,129,0.3); cursor: pointer;">'
-                    '✅ ACTIVE ({} trades) ↗</span></a>',
+                    'ACTIVE ({} trades)</a>',
                     url, count
                 )
         except Exception:
             pass
         return mark_safe(
             '<span style="color: #ef4444; background: rgba(239,68,68,0.12); '
-            'padding: 3px 10px; border-radius: 12px; font-weight: 700; font-size: 11px; '
+            'padding: 3px 10px; border-radius: 4px; font-weight: 700; font-size: 11px; '
             'border: 1px solid rgba(239,68,68,0.25);">'
-            '❌ NO TRADES (0)</span>'
+            'NO TRADES (0)</span>'
         )
     has_journaled_badge.short_description = "Journal Status"
     has_journaled_badge.admin_order_field = '_trade_count'
@@ -141,7 +141,7 @@ class CustomUserAdmin(UserAdmin):
             if count > 0:
                 url = f"/admin/trades/trade/?user__id__exact={obj.id}"
                 return format_html(
-                    '<a href="{}" style="color: {}; font-weight: 700; font-size: 13px; text-decoration: underline;" title="View all trades of this user">{} trades ↗</a>',
+                    '<a href="{}" style="color: {}; font-weight: 700; font-size: 13px; text-decoration: underline;" title="View all trades of this user">{} trades</a>',
                     url, color, count
                 )
             return mark_safe('<span style="color: #64748b; font-weight: 700; font-size: 13px;">0</span>')
@@ -316,3 +316,11 @@ class TradingAccountAdmin(admin.ModelAdmin):
     list_display = ('name', 'user', 'account_type', 'starting_balance', 'daily_loss_limit', 'max_drawdown_limit', 'drawdown_mode', 'profit_target', 'is_active')
     list_filter = ('account_type', 'drawdown_mode', 'is_active')
     search_fields = ('name', 'user__username', 'firm_or_broker')
+
+
+@admin.register(PasswordResetToken)
+class PasswordResetTokenAdmin(admin.ModelAdmin):
+    list_display = ('user', 'used', 'attempts', 'expires_at', 'created_at')
+    list_filter = ('used',)
+    search_fields = ('user__username', 'user__email')
+    readonly_fields = ('token_hash', 'code_hash', 'created_at')
