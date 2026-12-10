@@ -1,10 +1,13 @@
+import importlib
 from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.authtoken.models import Token
@@ -401,3 +404,88 @@ class PasswordResetAndAuthTests(APITestCase):
         )
         self.assertEqual(del_resp.status_code, status.HTTP_200_OK)
         self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
+
+
+class MigrationRecoveryTests(TransactionTestCase):
+    def test_partial_0011_recovery_and_reentrant_0012_0013(self):
+        user = User.objects.create_user(username='legacy_trader', password='Password123!')
+        TradingAccount.objects.all().delete()
+
+        executor = MigrationExecutor(connection)
+        state_0010 = executor.loader.project_state(('trades', '0010_trade_account_name_trade_account_type'))
+        state_0011 = executor.loader.project_state(('trades', '0011_tradingaccount_trade_account_and_more'))
+        state_0012 = executor.loader.project_state(('trades', '0012_passwordresettoken'))
+        state_0013 = executor.loader.project_state(('trades', '0013_userprofile'))
+
+        migration_0011 = importlib.import_module('trades.migrations.0011_tradingaccount_trade_account_and_more')
+        migration_0012 = importlib.import_module('trades.migrations.0012_passwordresettoken')
+        migration_0013 = importlib.import_module('trades.migrations.0013_userprofile')
+
+        state_0011_trade = state_0011.apps.get_model('trades', 'Trade')
+        account_field = state_0011_trade._meta.get_field('account')
+
+        # Simulate TiDB partial 0011 state: trades_tradingaccount exists empty, trades_trade.account_id absent.
+        with connection.schema_editor(atomic=False) as schema_editor:
+            schema_editor.remove_field(state_0011_trade, account_field)
+
+        try:
+            with connection.cursor() as cursor:
+                cols_before = {col.name for col in connection.introspection.get_table_description(cursor, 'trades_trade')}
+                tables_before = set(connection.introspection.table_names(cursor))
+            self.assertIn('trades_tradingaccount', tables_before)
+            self.assertNotIn('account_id', cols_before)
+
+            legacy_trade_model = state_0010.apps.get_model('trades', 'Trade')
+            t1 = legacy_trade_model.objects.create(
+                user_id=user.id,
+                account_type='PROP_FIRM',
+                account_name='GFT 100K',
+                market_pair='EURUSD',
+                buy_sell='BUY',
+                entry_price=1.1000,
+                exit_price=1.1050,
+                stop_loss=1.0950,
+                take_profit=1.1100,
+                lot_size=1.0,
+                trade_date=date(2026, 12, 1),
+            )
+            t2 = legacy_trade_model.objects.create(
+                user_id=user.id,
+                account_type='LIVE',
+                account_name='',
+                market_pair='XAUUSD',
+                buy_sell='SELL',
+                entry_price=2400.0,
+                exit_price=2390.0,
+                stop_loss=2410.0,
+                take_profit=2380.0,
+                lot_size=0.5,
+                trade_date=date(2026, 12, 2),
+            )
+
+            # Re-run 0011 recovery helper: must add account_id, link accounts, and succeed with atomic=False.
+            with connection.schema_editor(atomic=False) as schema_editor:
+                migration_0011.apply_schema_and_backfill(state_0011.apps, schema_editor)
+
+            with connection.cursor() as cursor:
+                cols_after = {col.name for col in connection.introspection.get_table_description(cursor, 'trades_trade')}
+            self.assertIn('account_id', cols_after)
+
+            reloaded_t1 = Trade.objects.select_related('account').get(pk=t1.pk)
+            reloaded_t2 = Trade.objects.select_related('account').get(pk=t2.pk)
+            self.assertEqual(reloaded_t1.account.name, 'GFT 100K')
+            self.assertEqual(reloaded_t1.account.account_type, 'PROP_FIRM')
+            self.assertEqual(reloaded_t2.account.name, 'Primary Account')
+            self.assertEqual(reloaded_t2.account.account_type, 'LIVE')
+
+            # Re-running 0011, 0012, 0013 helpers again must remain idempotent.
+            with connection.schema_editor(atomic=False) as schema_editor:
+                migration_0011.apply_schema_and_backfill(state_0011.apps, schema_editor)
+                migration_0012.create_password_reset_table_if_missing(state_0012.apps, schema_editor)
+                migration_0013.create_userprofile_table_if_missing(state_0013.apps, schema_editor)
+        finally:
+            with connection.cursor() as cursor:
+                cols_final = {col.name for col in connection.introspection.get_table_description(cursor, 'trades_trade')}
+            if 'account_id' not in cols_final:
+                with connection.schema_editor(atomic=False) as schema_editor:
+                    migration_0011.apply_schema_and_backfill(state_0011.apps, schema_editor)

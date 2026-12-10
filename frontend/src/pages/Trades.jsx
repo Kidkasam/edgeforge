@@ -64,7 +64,7 @@ const Trades = () => {
         [filters, accountParams, currentPage, pageSize]
     );
 
-    const { data, isLoading, isFetching } = useTradesQuery(queryParams);
+    const { data, isLoading, isFetching, isError, refetch } = useTradesQuery(queryParams);
     const saveMutation = useSaveTradeMutation();
     const deleteMutation = useDeleteTradeMutation();
     const bulkDeleteMutation = useBulkDeleteTradesMutation();
@@ -234,6 +234,28 @@ const Trades = () => {
                 onReset={resetFilters}
                 hasActiveFilters={hasActiveFilters}
             />
+
+            {isError && (
+                <div
+                    className="glass-card"
+                    style={{
+                        padding: '1rem 1.25rem',
+                        borderColor: 'rgba(244, 63, 94, 0.35)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '1rem',
+                        flexWrap: 'wrap',
+                    }}
+                >
+                    <span style={{ color: 'var(--danger)', fontSize: '0.85rem', fontWeight: '700' }}>
+                        Unable to load trade records from the server.
+                    </span>
+                    <button type="button" onClick={() => refetch()} className="btn btn-secondary" style={{ padding: '0.4rem 0.9rem', fontSize: '0.78rem' }}>
+                        Retry
+                    </button>
+                </div>
+            )}
 
             <div className="glass-card trades-table-card">
                 <TradesTable

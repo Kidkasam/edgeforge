@@ -6,12 +6,77 @@ from django.conf import settings
 from django.db import migrations, models
 
 
-def backfill_trading_accounts(apps, schema_editor):
-    Trade = apps.get_model('trades', 'Trade')
+def apply_schema_and_backfill(apps, schema_editor):
+    connection = schema_editor.connection
     TradingAccount = apps.get_model('trades', 'TradingAccount')
+    Trade = apps.get_model('trades', 'Trade')
+    User = apps.get_model('auth', 'User')
 
+    with connection.cursor() as cursor:
+        existing_tables = set(connection.introspection.table_names(cursor))
+
+    # 1. Create trades_tradingaccount table if it does not already exist
+    if 'trades_tradingaccount' not in existing_tables:
+        schema_editor.create_model(TradingAccount)
+
+    # 2. Add account_id column to trades_trade if missing
+    with connection.cursor() as cursor:
+        trade_cols = {col.name for col in connection.introspection.get_table_description(cursor, 'trades_trade')}
+
+    if 'account_id' not in trade_cols:
+        account_field = Trade._meta.get_field('account')
+        try:
+            schema_editor.add_field(Trade, account_field)
+        except Exception:
+            # TiDB / legacy table fallback without foreign key constraint if ALTER FK is rejected
+            no_fk_field = models.ForeignKey(
+                TradingAccount,
+                blank=True,
+                null=True,
+                db_constraint=False,
+                on_delete=django.db.models.deletion.SET_NULL,
+            )
+            no_fk_field.set_attributes_from_name('account')
+            no_fk_field.model = Trade
+            schema_editor.add_field(Trade, no_fk_field)
+
+    # 3. Ensure indexes exist on trades_trade
+    with connection.cursor() as cursor:
+        trade_constraints = connection.introspection.get_constraints(cursor, 'trades_trade')
+
+    for fields, idx_name in (
+        (['user', 'trade_date'], 'trades_trad_user_id_5a1109_idx'),
+        (['user', 'account_type', 'account_name'], 'trades_trad_user_id_453485_idx'),
+    ):
+        if idx_name not in trade_constraints:
+            try:
+                schema_editor.add_index(Trade, models.Index(fields=fields, name=idx_name))
+            except Exception:
+                pass
+
+    # 4. Ensure unique constraint exists on trades_tradingaccount
+    with connection.cursor() as cursor:
+        acct_constraints = connection.introspection.get_constraints(cursor, 'trades_tradingaccount')
+
+    if 'uniq_user_account_type_name' not in acct_constraints:
+        try:
+            schema_editor.add_constraint(
+                TradingAccount,
+                models.UniqueConstraint(
+                    fields=('user', 'account_type', 'name'),
+                    name='uniq_user_account_type_name',
+                ),
+            )
+        except Exception:
+            pass
+
+    # 5. Backfill existing trades into TradingAccount rows safely
+    valid_user_ids = set(User.objects.values_list('id', flat=True))
     cache = {}
-    for trade in Trade.objects.all().iterator():
+    for trade in list(Trade.objects.all()):
+        if trade.user_id not in valid_user_ids:
+            continue
+
         acct_type = (trade.account_type or 'PROP_FIRM').strip() or 'PROP_FIRM'
         acct_name = (trade.account_name or '').strip() or 'Primary Account'
         key = (trade.user_id, acct_type, acct_name.lower())
@@ -40,6 +105,7 @@ def backfill_trading_accounts(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
+    atomic = False
 
     dependencies = [
         ('trades', '0010_trade_account_name_trade_account_type'),
@@ -47,44 +113,49 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.CreateModel(
-            name='TradingAccount',
-            fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('name', models.CharField(default='Primary Account', max_length=100)),
-                ('account_type', models.CharField(choices=[('PROP_FIRM', 'Prop Firm'), ('DEMO', 'Demo Account'), ('CHALLENGE', 'Friend Challenge'), ('LIVE', 'Live Personal')], db_index=True, default='PROP_FIRM', max_length=20)),
-                ('firm_or_broker', models.CharField(blank=True, max_length=100)),
-                ('currency', models.CharField(default='USD', max_length=10)),
-                ('starting_balance', models.DecimalField(decimal_places=2, default=Decimal('100000.00'), max_digits=14)),
-                ('daily_loss_limit', models.DecimalField(decimal_places=2, default=Decimal('2500.00'), max_digits=14)),
-                ('max_drawdown_limit', models.DecimalField(decimal_places=2, default=Decimal('5000.00'), max_digits=14)),
-                ('drawdown_mode', models.CharField(choices=[('TRAILING', 'Trailing Drawdown'), ('STATIC', 'Static Drawdown')], default='TRAILING', max_length=10)),
-                ('profit_target', models.DecimalField(decimal_places=2, default=Decimal('5000.00'), max_digits=14)),
-                ('is_active', models.BooleanField(default=True)),
-                ('created_at', models.DateTimeField(auto_now_add=True)),
-                ('updated_at', models.DateTimeField(auto_now=True)),
-                ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='trading_accounts', to=settings.AUTH_USER_MODEL)),
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.CreateModel(
+                    name='TradingAccount',
+                    fields=[
+                        ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                        ('name', models.CharField(default='Primary Account', max_length=100)),
+                        ('account_type', models.CharField(choices=[('PROP_FIRM', 'Prop Firm'), ('DEMO', 'Demo Account'), ('CHALLENGE', 'Friend Challenge'), ('LIVE', 'Live Personal')], db_index=True, default='PROP_FIRM', max_length=20)),
+                        ('firm_or_broker', models.CharField(blank=True, max_length=100)),
+                        ('currency', models.CharField(default='USD', max_length=10)),
+                        ('starting_balance', models.DecimalField(decimal_places=2, default=Decimal('100000.00'), max_digits=14)),
+                        ('daily_loss_limit', models.DecimalField(decimal_places=2, default=Decimal('2500.00'), max_digits=14)),
+                        ('max_drawdown_limit', models.DecimalField(decimal_places=2, default=Decimal('5000.00'), max_digits=14)),
+                        ('drawdown_mode', models.CharField(choices=[('TRAILING', 'Trailing Drawdown'), ('STATIC', 'Static Drawdown')], default='TRAILING', max_length=10)),
+                        ('profit_target', models.DecimalField(decimal_places=2, default=Decimal('5000.00'), max_digits=14)),
+                        ('is_active', models.BooleanField(default=True)),
+                        ('created_at', models.DateTimeField(auto_now_add=True)),
+                        ('updated_at', models.DateTimeField(auto_now=True)),
+                        ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='trading_accounts', to=settings.AUTH_USER_MODEL)),
+                    ],
+                    options={
+                        'ordering': ['account_type', 'name'],
+                    },
+                ),
+                migrations.AddField(
+                    model_name='trade',
+                    name='account',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='trades', to='trades.tradingaccount'),
+                ),
+                migrations.AddIndex(
+                    model_name='trade',
+                    index=models.Index(fields=['user', 'trade_date'], name='trades_trad_user_id_5a1109_idx'),
+                ),
+                migrations.AddIndex(
+                    model_name='trade',
+                    index=models.Index(fields=['user', 'account_type', 'account_name'], name='trades_trad_user_id_453485_idx'),
+                ),
+                migrations.AddConstraint(
+                    model_name='tradingaccount',
+                    constraint=models.UniqueConstraint(fields=('user', 'account_type', 'name'), name='uniq_user_account_type_name'),
+                ),
             ],
-            options={
-                'ordering': ['account_type', 'name'],
-            },
+            database_operations=[],
         ),
-        migrations.AddField(
-            model_name='trade',
-            name='account',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='trades', to='trades.tradingaccount'),
-        ),
-        migrations.AddIndex(
-            model_name='trade',
-            index=models.Index(fields=['user', 'trade_date'], name='trades_trad_user_id_5a1109_idx'),
-        ),
-        migrations.AddIndex(
-            model_name='trade',
-            index=models.Index(fields=['user', 'account_type', 'account_name'], name='trades_trad_user_id_453485_idx'),
-        ),
-        migrations.AddConstraint(
-            model_name='tradingaccount',
-            constraint=models.UniqueConstraint(fields=('user', 'account_type', 'name'), name='uniq_user_account_type_name'),
-        ),
-        migrations.RunPython(backfill_trading_accounts, migrations.RunPython.noop),
+        migrations.RunPython(apply_schema_and_backfill, migrations.RunPython.noop),
     ]

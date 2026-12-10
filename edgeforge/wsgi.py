@@ -1,12 +1,6 @@
-"""
-WSGI config for edgeforge project.
+"""WSGI config for edgeforge project."""
 
-It exposes the WSGI callable as a module-level variable named ``application``.
-
-For more information on this file, see
-https://docs.djangoproject.com/en/6.0/howto/deployment/wsgi/
-"""
-
+import logging
 import os
 
 from django.core.wsgi import get_wsgi_application
@@ -15,18 +9,46 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'edgeforge.settings')
 
 application = get_wsgi_application()
 
-try:
+logger = logging.getLogger(__name__)
+
+
+def _run_boot_migrations():
     from django.core.management import call_command
-    call_command('migrate', interactive=False)
-    from django.contrib.auth.models import User
-    user, _ = User.objects.get_or_create(username='kasam')
-    user.email = 'kidus6135@gmail.com'
-    user.set_password('Kasam11!!')
-    user.is_superuser = True
-    user.is_staff = True
-    user.is_active = True
-    user.save()
-    User.objects.filter(is_active=False).update(is_active=True)
-    print("Auto-setup: superuser 'kasam' ready and verified!")
-except Exception as e:
-    print(f"Auto-setup note: {e}")
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
+
+    executor = MigrationExecutor(connection)
+    targets = executor.loader.graph.leaf_nodes()
+    if not executor.migration_plan(targets):
+        return
+
+    acquired_lock = False
+    is_mysql = connection.vendor == 'mysql'
+    try:
+        if is_mysql:
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT GET_LOCK('edgeforge_boot_migrate', 20)")
+                    row = cursor.fetchone()
+                    acquired_lock = bool(row and row[0] == 1)
+            except Exception:
+                # Some MySQL-compatible engines (e.g., TiDB Serverless) do not support GET_LOCK.
+                acquired_lock = False
+
+        # Re-check after acquiring lock in case another worker just finished migrating
+        executor = MigrationExecutor(connection)
+        if executor.migration_plan(executor.loader.graph.leaf_nodes()):
+            call_command('migrate', interactive=False)
+    finally:
+        if is_mysql and acquired_lock:
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT RELEASE_LOCK('edgeforge_boot_migrate')")
+            except Exception:
+                pass
+
+
+try:
+    _run_boot_migrations()
+except Exception as exc:
+    logger.exception("Auto-migration failed during WSGI startup: %s", exc)

@@ -6,7 +6,17 @@ from django.conf import settings
 from django.db import migrations, models
 
 
+def create_userprofile_table_if_missing(apps, schema_editor):
+    connection = schema_editor.connection
+    UserProfile = apps.get_model('trades', 'UserProfile')
+    with connection.cursor() as cursor:
+        existing_tables = set(connection.introspection.table_names(cursor))
+    if 'trades_userprofile' not in existing_tables:
+        schema_editor.create_model(UserProfile)
+
+
 class Migration(migrations.Migration):
+    atomic = False
 
     dependencies = [
         ('trades', '0012_passwordresettoken'),
@@ -14,18 +24,24 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.CreateModel(
-            name='UserProfile',
-            fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('display_name', models.CharField(blank=True, max_length=80)),
-                ('timezone', models.CharField(default='UTC', max_length=64)),
-                ('preferred_currency', models.CharField(choices=[('USD', 'USD'), ('EUR', 'EUR'), ('GBP', 'GBP'), ('JPY', 'JPY')], default='USD', max_length=10)),
-                ('default_session', models.CharField(choices=[('ASIA', 'Asian'), ('LONDON', 'London'), ('NY', 'New York')], default='NY', max_length=10)),
-                ('default_risk_pct', models.DecimalField(decimal_places=2, default=Decimal('1.00'), max_digits=5)),
-                ('bio', models.TextField(blank=True, max_length=500)),
-                ('updated_at', models.DateTimeField(auto_now=True)),
-                ('user', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, related_name='profile', to=settings.AUTH_USER_MODEL)),
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.CreateModel(
+                    name='UserProfile',
+                    fields=[
+                        ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                        ('display_name', models.CharField(blank=True, max_length=80)),
+                        ('timezone', models.CharField(default='UTC', max_length=64)),
+                        ('preferred_currency', models.CharField(choices=[('USD', 'USD'), ('EUR', 'EUR'), ('GBP', 'GBP'), ('JPY', 'JPY')], default='USD', max_length=10)),
+                        ('default_session', models.CharField(choices=[('ASIA', 'Asian'), ('LONDON', 'London'), ('NY', 'New York')], default='NY', max_length=10)),
+                        ('default_risk_pct', models.DecimalField(decimal_places=2, default=Decimal('1.00'), max_digits=5)),
+                        ('bio', models.TextField(blank=True, max_length=500)),
+                        ('updated_at', models.DateTimeField(auto_now=True)),
+                        ('user', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, related_name='profile', to=settings.AUTH_USER_MODEL)),
+                    ],
+                ),
             ],
+            database_operations=[],
         ),
+        migrations.RunPython(create_userprofile_table_if_missing, migrations.RunPython.noop),
     ]
