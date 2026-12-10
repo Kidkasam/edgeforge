@@ -142,6 +142,22 @@ const Navigation = ({ onOpenAddTrade }) => {
                   </div>
                   <span className="user-name">{username || 'Trader'}</span>
                 </Link>
+
+                <button
+                  type="button"
+                  onClick={() => logout()}
+                  className="btn btn-glass desktop-only"
+                  style={{
+                    padding: '0.42rem 0.78rem',
+                    fontSize: '0.8rem',
+                    gap: '0.4rem',
+                    color: 'var(--text-secondary)',
+                  }}
+                  title="Sign Out"
+                >
+                  <LogOut size={15} />
+                  <span>Sign Out</span>
+                </button>
               </>
             ) : (
               <>
@@ -174,20 +190,19 @@ const Navigation = ({ onOpenAddTrade }) => {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2.5rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
                 <div style={{
-                  width: '42px',
-                  height: '42px',
-                  borderRadius: '12px',
+                  width: '40px',
+                  height: '40px',
+                  borderRadius: 'var(--radius-md)',
                   background: 'linear-gradient(135deg, var(--primary), var(--accent))',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  boxShadow: '0 0 16px var(--primary-glow)'
                 }}>
                   <User size={20} color="white" />
                 </div>
                 <div>
                   <div style={{ fontWeight: '800', fontSize: '1rem', color: 'var(--text-primary)' }}>{username || 'Trader'}</div>
-                  <div style={{ fontSize: '0.72rem', fontWeight: '800', color: 'var(--success)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Sovereign Node</div>
+                  <div style={{ fontSize: '0.72rem', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Trader Account</div>
                 </div>
               </div>
               <button onClick={closeSidebar} className="theme-toggle" style={{ border: 'none' }}>
@@ -251,7 +266,7 @@ const Navigation = ({ onOpenAddTrade }) => {
                   className="btn"
                   style={{ width: '100%', background: 'var(--danger-bg)', color: 'var(--danger)', fontSize: '0.85rem', padding: '0.75rem', justifyContent: 'center' }}
                 >
-                  <LogOut size={16} /> Sign Out Node
+                  <LogOut size={16} /> Sign Out
                 </button>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>

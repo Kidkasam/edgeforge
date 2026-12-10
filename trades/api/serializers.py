@@ -1,9 +1,10 @@
+from decimal import Decimal
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
-from ..models import Strategy, Trade, TradingAccount
+from ..models import Strategy, Trade, TradingAccount, UserProfile
 
 
 class UserRegisterSerializer(serializers.ModelSerializer):
@@ -68,6 +69,36 @@ class ResetPasswordSerializer(VerifyResetCodeSerializer):
 class ChangePasswordSerializer(serializers.Serializer):
     current_password = serializers.CharField(write_only=True, required=True)
     new_password = serializers.CharField(write_only=True, min_length=8, required=True)
+
+
+class UserProfileUpdateSerializer(serializers.Serializer):
+    email = serializers.EmailField(required=False)
+    display_name = serializers.CharField(max_length=80, required=False, allow_blank=True)
+    timezone = serializers.CharField(max_length=64, required=False)
+    preferred_currency = serializers.ChoiceField(choices=UserProfile.CURRENCY_CHOICES, required=False)
+    default_session = serializers.ChoiceField(choices=UserProfile.SESSION_CHOICES, required=False)
+    default_risk_pct = serializers.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        min_value=Decimal('0.01'),
+        max_value=Decimal('100.00'),
+        required=False,
+    )
+    bio = serializers.CharField(max_length=500, required=False, allow_blank=True)
+
+    def validate_email(self, value):
+        cleaned = value.strip().lower()
+        user = self.context.get('user')
+        qs = User.objects.filter(email__iexact=cleaned)
+        if user is not None:
+            qs = qs.exclude(pk=user.pk)
+        if qs.exists():
+            raise serializers.ValidationError("This email address is already in use.")
+        return cleaned
+
+
+class DeleteAccountSerializer(serializers.Serializer):
+    password = serializers.CharField(write_only=True, required=True)
 
 
 class TradingAccountSerializer(serializers.ModelSerializer):

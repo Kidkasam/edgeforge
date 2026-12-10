@@ -14,11 +14,14 @@ from .api.analytics import (
 )
 from .api.auth import (
     ChangePasswordAPIView,
+    DeleteAccountAPIView,
     ForgotPasswordAPIView,
     LoginAPIView,
     LogoutAPIView,
     RegisterAPIView,
+    ResendVerificationAPIView,
     ResetPasswordAPIView,
+    UserExportAPIView,
     UserView,
     VerifyEmailAPIView,
     VerifyResetCodeAPIView,
@@ -39,6 +42,7 @@ urlpatterns = [
     path('auth/verify-reset-code/', VerifyResetCodeAPIView.as_view(), name='verify-reset-code'),
     path('auth/reset-password/', ResetPasswordAPIView.as_view(), name='reset-password'),
     path('auth/change-password/', ChangePasswordAPIView.as_view(), name='change-password'),
+    path('auth/resend-verification/', ResendVerificationAPIView.as_view(), name='resend-verification'),
     path('auth/verify-email/<str:token>/', VerifyEmailAPIView.as_view(), name='verify-email'),
     path('auth/token/', obtain_auth_token, name='api-token'),
     path('auth/jwt/token/', TokenObtainPairView.as_view(), name='jwt-token-obtain'),
@@ -50,4 +54,6 @@ urlpatterns = [
     path('analytics/calendar/', CalendarSummaryView.as_view(), name='analytics-calendar'),
     path('analytics/risk-status/', RiskStatusView.as_view(), name='analytics-risk-status'),
     path('user/', UserView.as_view(), name='user-profile'),
+    path('user/export/', UserExportAPIView.as_view(), name='user-export'),
+    path('user/delete-account/', DeleteAccountAPIView.as_view(), name='user-delete-account'),
 ]

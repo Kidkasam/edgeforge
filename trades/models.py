@@ -30,6 +30,35 @@ class EmailVerification(models.Model):
         return f"{self.user.email} verified={self.verified}"
 
 
+class UserProfile(models.Model):
+    """Extended trader identity and execution preferences."""
+
+    CURRENCY_CHOICES = [
+        ('USD', 'USD'),
+        ('EUR', 'EUR'),
+        ('GBP', 'GBP'),
+        ('JPY', 'JPY'),
+    ]
+
+    SESSION_CHOICES = [
+        ('ASIA', 'Asian'),
+        ('LONDON', 'London'),
+        ('NY', 'New York'),
+    ]
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')
+    display_name = models.CharField(max_length=80, blank=True)
+    timezone = models.CharField(max_length=64, default='UTC')
+    preferred_currency = models.CharField(max_length=10, choices=CURRENCY_CHOICES, default='USD')
+    default_session = models.CharField(max_length=10, choices=SESSION_CHOICES, default='NY')
+    default_risk_pct = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('1.00'))
+    bio = models.TextField(max_length=500, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Profile({self.user.username})"
+
+
 class PasswordResetToken(models.Model):
     """Stores hashed one-time password reset link token + 6-digit OTP code."""
 

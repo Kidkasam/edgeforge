@@ -40,8 +40,8 @@ export const AuthProvider = ({ children }) => {
         queryClient.clear();
     };
 
-    const logout = () => {
-        authService.logout();
+    const logout = async () => {
+        await authService.logout();
         setToken(null);
         setUsername(null);
         setIsAuthenticated(false);

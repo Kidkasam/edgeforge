@@ -2,7 +2,8 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Q
+from django.db import transaction
+from django.db.models import Case, Count, Q, Sum, When
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import permissions, status
@@ -13,7 +14,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
-from ..models import EmailVerification
+from ..models import EmailVerification, Strategy, Trade, TradingAccount, UserProfile
 from ..services.email import send_welcome_email
 from ..services.password_reset import (
     PasswordResetError,
@@ -23,8 +24,13 @@ from ..services.password_reset import (
 )
 from .serializers import (
     ChangePasswordSerializer,
+    DeleteAccountSerializer,
     ForgotPasswordSerializer,
     ResetPasswordSerializer,
+    StrategySerializer,
+    TradeSerializer,
+    TradingAccountSerializer,
+    UserProfileUpdateSerializer,
     UserRegisterSerializer,
     VerifyResetCodeSerializer,
 )
@@ -36,6 +42,43 @@ class CsrfExemptSessionAuthentication(SessionAuthentication):
 
 
 API_AUTH_CLASSES = [TokenAuthentication, JWTAuthentication, CsrfExemptSessionAuthentication]
+
+
+def _serialize_user_profile(user: User) -> dict:
+    profile, _ = UserProfile.objects.get_or_create(user=user)
+    verification = EmailVerification.objects.filter(user=user).first()
+
+    trade_stats = Trade.objects.filter(user=user).aggregate(
+        total_trades=Count('id'),
+        lifetime_pnl=Sum('profit_loss'),
+        wins=Count(Case(When(profit_loss__gt=0, then=1))),
+    )
+    total_trades = trade_stats['total_trades'] or 0
+    wins = trade_stats['wins'] or 0
+    win_rate = round((wins / total_trades) * 100, 1) if total_trades else 0.0
+
+    return {
+        "id": user.id,
+        "username": user.username,
+        "email": user.email,
+        "date_joined": user.date_joined,
+        "last_login": user.last_login,
+        "email_verified": bool(verification and verification.verified),
+        "display_name": profile.display_name,
+        "timezone": profile.timezone,
+        "preferred_currency": profile.preferred_currency,
+        "default_session": profile.default_session,
+        "default_risk_pct": float(profile.default_risk_pct),
+        "bio": profile.bio,
+        "updated_at": profile.updated_at,
+        "stats": {
+            "total_trades": total_trades,
+            "total_accounts": TradingAccount.objects.filter(user=user).count(),
+            "total_strategies": Strategy.objects.filter(user=user).count(),
+            "lifetime_pnl": round(trade_stats['lifetime_pnl'] or 0.0, 2),
+            "win_rate": win_rate,
+        },
+    }
 
 
 @method_decorator(csrf_exempt, name='dispatch')
@@ -51,6 +94,7 @@ class RegisterAPIView(APIView):
                 user = serializer.save()
                 user.is_active = True
                 user.save(update_fields=['is_active'])
+                UserProfile.objects.get_or_create(user=user)
 
                 token, _ = Token.objects.get_or_create(user=user)
 
@@ -276,28 +320,116 @@ class VerifyEmailAPIView(APIView):
         return self._verify(token)
 
 
+class ResendVerificationAPIView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    authentication_classes = API_AUTH_CLASSES
+    throttle_scope = 'password_reset_request'
+
+    def post(self, request):
+        user = request.user
+        verification, _ = EmailVerification.objects.get_or_create(user=user)
+        if verification.verified:
+            return Response({"message": "Email is already verified."})
+
+        verify_url = f"{request.scheme}://{request.get_host()}/api/auth/verify-email/{verification.token}/"
+        send_welcome_email(
+            username=user.username,
+            to_email=user.email,
+            verify_url=verify_url,
+        )
+        return Response({"message": f"Verification email sent to {user.email}."})
+
+
 class UserView(APIView):
     permission_classes = [permissions.IsAuthenticated]
     authentication_classes = API_AUTH_CLASSES
 
     def get(self, request):
+        return Response(_serialize_user_profile(request.user))
+
+    @transaction.atomic
+    def _update(self, request):
         user = request.user
-        return Response({
-            "id": user.id,
-            "username": user.username,
-            "email": user.email,
-            "date_joined": user.date_joined,
-        })
+        profile, _ = UserProfile.objects.get_or_create(user=user)
+        serializer = UserProfileUpdateSerializer(data=request.data, partial=True, context={'user': user})
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        data = serializer.validated_data
+        if 'email' in data and data['email'] != user.email.lower():
+            user.email = data['email']
+            user.save(update_fields=['email'])
+            EmailVerification.objects.filter(user=user).update(verified=False)
+
+        profile_fields = (
+            'display_name',
+            'timezone',
+            'preferred_currency',
+            'default_session',
+            'default_risk_pct',
+            'bio',
+        )
+        changed = []
+        for field in profile_fields:
+            if field in data:
+                setattr(profile, field, data[field])
+                changed.append(field)
+        if changed:
+            profile.save(update_fields=changed + ['updated_at'])
+
+        return Response(_serialize_user_profile(user))
 
     def put(self, request):
+        return self._update(request)
+
+    def patch(self, request):
+        return self._update(request)
+
+
+class UserExportAPIView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    authentication_classes = API_AUTH_CLASSES
+
+    def get(self, request):
         user = request.user
-        new_email = (request.data.get('email') or '').strip().lower()
-        if new_email and new_email != user.email.lower():
-            if User.objects.filter(email__iexact=new_email).exclude(pk=user.pk).exists():
-                return Response(
-                    {"error": "This email address is already in use."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            user.email = new_email
-            user.save(update_fields=['email'])
-        return Response({"message": "Profile updated successfully", "email": user.email})
+        profile_data = _serialize_user_profile(user)
+        accounts_data = TradingAccountSerializer(
+            TradingAccount.objects.filter(user=user), many=True
+        ).data
+        strategies_data = StrategySerializer(
+            Strategy.objects.filter(user=user), many=True
+        ).data
+        trades_data = TradeSerializer(
+            Trade.objects.filter(user=user).select_related('account').prefetch_related('strategies').order_by('-trade_date', '-created_at'),
+            many=True,
+        ).data
+
+        return Response({
+            "profile": profile_data,
+            "accounts": accounts_data,
+            "strategies": strategies_data,
+            "trades": trades_data,
+        })
+
+
+class DeleteAccountAPIView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    authentication_classes = API_AUTH_CLASSES
+
+    @transaction.atomic
+    def post(self, request):
+        serializer = DeleteAccountSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        user = request.user
+        if not user.check_password(serializer.validated_data['password']):
+            return Response(
+                {"error": "Password confirmation is incorrect."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        Token.objects.filter(user=user).delete()
+        logout(request)
+        user.delete()
+        return Response({"message": "Account permanently deleted."}, status=status.HTTP_200_OK)

@@ -348,3 +348,56 @@ class PasswordResetAndAuthTests(APITestCase):
         self.assertEqual(kwargs['json']['to'], ['trader@edgeforge.test'])
         self.assertIn('654321', kwargs['json']['html'])
         self.assertIn('token=abc', kwargs['json']['html'])
+
+    def test_profile_preferences_export_logout_and_delete(self):
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.token.key}')
+
+        get_resp = self.client.get('/api/user/')
+        self.assertEqual(get_resp.status_code, status.HTTP_200_OK)
+        self.assertIn('stats', get_resp.data)
+        self.assertEqual(get_resp.data['preferred_currency'], 'USD')
+
+        patch_resp = self.client.patch(
+            '/api/user/',
+            {
+                'display_name': 'Alex Mercer',
+                'timezone': 'America/New_York',
+                'preferred_currency': 'EUR',
+                'default_session': 'LONDON',
+                'default_risk_pct': '0.75',
+                'bio': 'London breakout only.',
+            },
+            format='json',
+        )
+        self.assertEqual(patch_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_resp.data['display_name'], 'Alex Mercer')
+        self.assertEqual(patch_resp.data['timezone'], 'America/New_York')
+        self.assertEqual(patch_resp.data['preferred_currency'], 'EUR')
+        self.assertEqual(patch_resp.data['default_session'], 'LONDON')
+        self.assertEqual(patch_resp.data['default_risk_pct'], 0.75)
+
+        export_resp = self.client.get('/api/user/export/')
+        self.assertEqual(export_resp.status_code, status.HTTP_200_OK)
+        self.assertIn('profile', export_resp.data)
+        self.assertIn('accounts', export_resp.data)
+        self.assertIn('trades', export_resp.data)
+
+        # Wrong password rejected on delete
+        bad_del = self.client.post('/api/user/delete-account/', {'password': 'wrong'}, format='json')
+        self.assertEqual(bad_del.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Logout revokes server token
+        logout_resp = self.client.post('/api/auth/logout/')
+        self.assertEqual(logout_resp.status_code, status.HTTP_200_OK)
+        self.assertFalse(Token.objects.filter(key=self.token.key).exists())
+
+        # Re-auth and delete account cleanly
+        new_token = Token.objects.create(user=self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {new_token.key}')
+        del_resp = self.client.post(
+            '/api/user/delete-account/',
+            {'password': 'OldStrongPassword123!'},
+            format='json',
+        )
+        self.assertEqual(del_resp.status_code, status.HTTP_200_OK)
+        self.assertFalse(User.objects.filter(pk=self.user.pk).exists())

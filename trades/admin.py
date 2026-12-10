@@ -4,7 +4,7 @@ from django.contrib.auth.models import User
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.db.models import Count, Sum, Max
-from .models import Trade, Strategy, EmailVerification, TradingAccount, PasswordResetToken
+from .models import Trade, Strategy, EmailVerification, TradingAccount, PasswordResetToken, UserProfile
 
 admin.site.site_header = "EdgeForge Performance Engine"
 admin.site.site_title = "EdgeForge Institutional Admin"
@@ -324,3 +324,9 @@ class PasswordResetTokenAdmin(admin.ModelAdmin):
     list_filter = ('used',)
     search_fields = ('user__username', 'user__email')
     readonly_fields = ('token_hash', 'code_hash', 'created_at')
+
+
+@admin.register(UserProfile)
+class UserProfileAdmin(admin.ModelAdmin):
+    list_display = ('user', 'display_name', 'timezone', 'preferred_currency', 'default_session', 'default_risk_pct', 'updated_at')
+    search_fields = ('user__username', 'user__email', 'display_name')

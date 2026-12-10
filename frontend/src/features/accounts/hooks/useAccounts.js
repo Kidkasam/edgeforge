@@ -12,6 +12,15 @@ export function useAccountsList() {
     });
 }
 
+export function useCreateAccount() {
+    return useMutation({
+        mutationFn: (payload) => accountService.createAccount(payload),
+        onSuccess: async () => {
+            await invalidateTradingQueries();
+        },
+    });
+}
+
 export function useUpdateAccountRules() {
     return useMutation({
         mutationFn: ({ id, payload }) => accountService.updateAccount(id, payload),

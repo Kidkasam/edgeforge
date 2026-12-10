@@ -65,12 +65,24 @@ export const authService = {
         }
         return response.data;
     },
-    logout: () => {
-        localStorage.removeItem('token');
-        localStorage.removeItem('username');
+    logout: async () => {
+        try {
+            if (localStorage.getItem('token')) {
+                await api.post('auth/logout/');
+            }
+        } catch (_) {
+            // Proceed with local cleanup even if backend is unreachable
+        } finally {
+            localStorage.removeItem('token');
+            localStorage.removeItem('username');
+        }
     },
     register: async (userData) => {
         return api.post('auth/register/', userData);
+    },
+    resendVerification: async () => {
+        const response = await api.post('auth/resend-verification/');
+        return response.data;
     },
     forgotPassword: async (email) => {
         const response = await api.post('auth/forgot-password/', { email });
@@ -184,7 +196,15 @@ export const userService = {
         return response.data;
     },
     updateProfile: async (data) => {
-        const response = await api.put('user/', data);
+        const response = await api.patch('user/', data);
+        return response.data;
+    },
+    exportData: async () => {
+        const response = await api.get('user/export/');
+        return response.data;
+    },
+    deleteAccount: async (password) => {
+        const response = await api.post('user/delete-account/', { password });
         return response.data;
     },
 };
