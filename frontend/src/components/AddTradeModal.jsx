@@ -607,102 +607,6 @@ const AddTradeModal = ({ isOpen, onClose, onSave, editData, isSaving }) => {
 
             {/* ─── Modal Styles ─── */}
             <style>{`
-                .trade-modal-backdrop {
-                    position: fixed;
-                    inset: 0;
-                    background: rgba(0, 0, 0, 0.85);
-                    backdrop-filter: blur(16px);
-                    -webkit-backdrop-filter: blur(16px);
-                    display: flex;
-                    justify-content: center;
-                    align-items: center;
-                    z-index: 7000;
-                    padding: 1.5rem;
-                    animation: fadeInOverlay 0.25s ease;
-                }
-                .trade-modal-window {
-                    width: 100%;
-                    max-width: 680px;
-                    max-height: 90vh;
-                    overflow-y: auto;
-                    background: var(--surface-50);
-                    border: 1px solid var(--border-bright);
-                    border-radius: var(--radius-xl);
-                    padding: 2.25rem;
-                    box-shadow: 0 30px 90px -20px rgba(0, 0, 0, 0.9);
-                    display: flex;
-                    flex-direction: column;
-                    gap: 1.5rem;
-                }
-                .trade-modal-header {
-                    display: flex;
-                    justify-content: space-between;
-                    align-items: flex-start;
-                    border-bottom: 1px solid var(--border-color);
-                    padding-bottom: 1.25rem;
-                }
-                .trade-modal-badge {
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 0.35rem;
-                    padding: 0.2rem 0.6rem;
-                    border-radius: var(--radius-sm);
-                    background: var(--primary-glow-subtle);
-                    color: var(--primary-light);
-                    font-size: 0.7rem;
-                    font-weight: 700;
-                    text-transform: uppercase;
-                    margin-bottom: 0.35rem;
-                }
-                .trade-modal-title {
-                    font-size: 1.5rem;
-                    font-weight: 900;
-                    letter-spacing: -0.03em;
-                    color: var(--text-primary);
-                }
-                .trade-modal-form {
-                    display: flex;
-                    flex-direction: column;
-                    gap: 1.5rem;
-                }
-                .trade-form-section {
-                    display: flex;
-                    flex-direction: column;
-                    gap: 0.85rem;
-                    background: var(--surface-100);
-                    border: 1px solid var(--border-color);
-                    border-radius: var(--radius-lg);
-                    padding: 1.25rem;
-                }
-                .trade-section-heading {
-                    font-size: 0.78rem;
-                    font-weight: 800;
-                    text-transform: uppercase;
-                    letter-spacing: 0.06em;
-                    color: var(--text-muted);
-                }
-                .trade-label {
-                    display: block;
-                    font-size: 0.74rem;
-                    font-weight: 700;
-                    color: var(--text-secondary);
-                    margin-bottom: 0.35rem;
-                }
-                .trade-grid-2 {
-                    display: grid;
-                    grid-template-columns: 1fr 1fr;
-                    gap: 0.85rem;
-                }
-                .trade-grid-3 {
-                    display: grid;
-                    grid-template-columns: repeat(3, 1fr);
-                    gap: 0.85rem;
-                }
-                .trade-grid-4 {
-                    display: grid;
-                    grid-template-columns: repeat(4, 1fr);
-                    gap: 0.85rem;
-                }
                 .trade-dir-toggle {
                     display: inline-flex;
                     align-items: center;
@@ -812,20 +716,6 @@ const AddTradeModal = ({ isOpen, onClose, onSave, editData, isSaving }) => {
                     align-items: center;
                     justify-content: center;
                     cursor: pointer;
-                }
-                .trade-modal-footer {
-                    display: flex;
-                    gap: 0.85rem;
-                    padding-top: 0.5rem;
-                }
-
-                @media (max-width: 640px) {
-                    .trade-grid-2, .trade-grid-3, .trade-grid-4 {
-                        grid-template-columns: 1fr;
-                    }
-                    .trade-modal-window {
-                        padding: 1.5rem;
-                    }
                 }
             `}</style>
         </div>

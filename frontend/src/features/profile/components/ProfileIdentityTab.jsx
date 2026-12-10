@@ -224,7 +224,7 @@ export default function ProfileIdentityTab({ profile }) {
                     />
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <div className="profile-panel-action-row" style={{ display: 'flex', justifyContent: 'flex-end' }}>
                     <button
                         type="submit"
                         disabled={updateMutation.isPending}

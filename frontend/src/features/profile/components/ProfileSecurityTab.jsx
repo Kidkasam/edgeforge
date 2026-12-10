@@ -99,7 +99,7 @@ export default function ProfileSecurityTab() {
 
                     <PasswordStrengthBar password={newPassword} />
 
-                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <div className="profile-panel-action-row" style={{ display: 'flex', justifyContent: 'flex-end' }}>
                         <button
                             type="submit"
                             disabled={changePasswordMutation.isPending}
@@ -113,7 +113,7 @@ export default function ProfileSecurityTab() {
             </div>
 
             <div className="glass-card profile-panel-card">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+                <div className="mobile-actions-below" style={{ justifyContent: 'space-between', gap: '1rem' }}>
                     <div>
                         <h3 className="profile-panel-title">Active Session Control</h3>
                         <p className="profile-panel-sub">Sign out and revoke your active authentication token on the server.</p>

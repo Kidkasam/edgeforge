@@ -62,7 +62,7 @@ export default function Profile() {
                     <button
                         type="button"
                         onClick={() => logout()}
-                        className="btn btn-secondary"
+                        className="btn btn-secondary profile-signout-btn"
                         style={{ color: 'var(--danger)', borderColor: 'rgba(244, 63, 94, 0.35)' }}
                     >
                         <LogOut size={15} /> Sign Out

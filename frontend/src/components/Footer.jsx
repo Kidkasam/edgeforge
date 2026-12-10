@@ -3,8 +3,8 @@ import Logo from './Logo';
 
 const Footer = () => {
     return (
-        <footer style={{ borderTop: '1px solid var(--border-color)', padding: '4rem 0', background: 'var(--bg-dark)' }}>
-            <div style={{ maxWidth: '1400px', margin: '0 auto', padding: '0 2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '2rem' }}>
+        <footer className="app-footer">
+            <div className="app-footer-inner">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                     <Logo size={28} />
                     <span style={{

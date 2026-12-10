@@ -157,7 +157,7 @@ export default function ProfileAccountsTab() {
                         </div>
                     </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+                    <div className="mobile-actions-below" style={{ justifyContent: 'flex-end' }}>
                         <button type="button" onClick={() => setShowNewForm(false)} className="btn btn-glass" style={{ padding: '0.45rem 0.9rem', fontSize: '0.8rem' }}>
                             Cancel
                         </button>

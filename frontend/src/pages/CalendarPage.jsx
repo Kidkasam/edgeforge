@@ -25,7 +25,7 @@ export default function CalendarPage({ onOpenAddTrade }) {
             initial={{ opacity: 0, y: 15 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4 }}
-            style={{ maxWidth: 'var(--container-max)', margin: '0 auto', padding: '1.5rem 1.5rem 3rem' }}
+            style={{ maxWidth: 'var(--container-max)', margin: '0 auto', padding: '0.25rem 0 2.5rem' }}
         >
             <AccountSwitcher className="calendar-account-switcher" />
             {isError ? (

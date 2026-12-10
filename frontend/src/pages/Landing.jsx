@@ -119,7 +119,7 @@ export default function Landing() {
                     </p>
 
                     {/* CTA Buttons */}
-                    <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', justifyContent: 'center', marginBottom: '3.5rem' }}>
+                    <div className="landing-cta-row">
                         <button
                             onClick={() => navigate('/register')}
                             className="btn btn-primary"
@@ -385,7 +385,7 @@ export default function Landing() {
 
                     <div style={{
                         display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))',
                         gap: '1.5rem'
                     }}>
                         {/* Card 1 */}
@@ -643,7 +643,7 @@ export default function Landing() {
                             Join hundreds of sovereign traders tracking millions in prop executions. Free access. No credit card required.
                         </p>
 
-                        <div style={{ display: 'flex', gap: '1rem', justifyContent: 'center', flexWrap: 'wrap' }}>
+                        <div className="landing-cta-row" style={{ marginBottom: 0 }}>
                             <button
                                 onClick={() => navigate('/register')}
                                 className="btn btn-primary"

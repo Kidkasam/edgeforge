@@ -104,13 +104,13 @@ export default function RecentExecutionsCard({ recentTrades = [], onOpenAddTrade
                         <p style={{ color: 'var(--text-secondary)', fontSize: '0.86rem', maxWidth: '440px', lineHeight: '1.55', marginBottom: '1.5rem' }}>
                             No trades recorded in this environment yet. Log your first execution to trigger real-time equity curves, win-rate analytics, and prop risk compliance tracking.
                         </p>
-                        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+                        <div className="mobile-actions-below" style={{ justifyContent: 'center' }}>
                             <button
                                 onClick={() => onOpenAddTrade?.()}
                                 className="btn btn-primary"
                                 style={{ padding: '0.6rem 1.35rem', fontSize: '0.86rem' }}
                             >
-                                <Plus size={15} strokeWidth={2.5} /> Log First Trade (⌘K)
+                                <Plus size={15} strokeWidth={2.5} /> Log First Trade
                             </button>
                             <Link to="/calendar" className="btn btn-glass" style={{ padding: '0.6rem 1.2rem', fontSize: '0.86rem' }}>
                                 <CalendarIcon size={15} /> Open Prop Calendar

@@ -231,9 +231,9 @@ const Register = () => {
                 </form>
 
                 <div style={{ marginTop: '2.5rem', textAlign: 'center', borderTop: '1px solid var(--border-color)', paddingTop: '1.5rem' }}>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                        Already have access?{' '}
-                        <Link to="/login" style={{ color: 'var(--primary-light)', fontWeight: '700', textDecoration: 'none' }}>
+                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem' }}>
+                        <span>Already have access?</span>
+                        <Link to="/login" style={{ color: 'var(--primary-light)', fontWeight: '700', textDecoration: 'none', display: 'inline-block', padding: '0.25rem 0.65rem' }}>
                             Login to Node
                         </Link>
                     </p>

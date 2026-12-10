@@ -30,7 +30,7 @@ export default function ProfileDataTab() {
 
     return (
         <div className="glass-card profile-panel-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+            <div className="mobile-actions-below" style={{ justifyContent: 'space-between', gap: '1rem' }}>
                 <div>
                     <h3 className="profile-panel-title">Data Portability</h3>
                     <p className="profile-panel-sub">Download a complete JSON archive of your profile, trading accounts, strategies, and trade history.</p>

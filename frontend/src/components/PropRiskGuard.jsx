@@ -119,13 +119,13 @@ export default function PropRiskGuard({ accountName = '' }) {
                         </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                         {activeAccountObj && (
                             <button
                                 type="button"
                                 onClick={() => setIsRuleModalOpen(true)}
                                 className="btn btn-glass"
-                                style={{ padding: '0.3rem 0.65rem', fontSize: '0.72rem', gap: '0.35rem' }}
+                                style={{ padding: '0.35rem 0.75rem', fontSize: '0.74rem', gap: '0.35rem' }}
                                 title="Configure account drawdown & profit target limits"
                             >
                                 <SlidersHorizontal size={12} />

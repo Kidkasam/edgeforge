@@ -68,7 +68,7 @@ const Navigation = ({ onOpenAddTrade }) => {
     <>
       <nav className={`glass-nav ${scrolled ? 'scrolled' : ''}`}>
         <div className="nav-inner">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '2rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem' }}>
             <Link to="/" className="nav-brand" onClick={closeSidebar}>
               <Logo size={scrolled ? 30 : 34} />
               <h1>EdgeForge</h1>
@@ -98,7 +98,7 @@ const Navigation = ({ onOpenAddTrade }) => {
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
             {/* Real-time Global Market Sessions Ticker */}
-            <div className="desktop-only">
+            <div className="desktop-only nav-ticker-wrap">
               <MarketSessionTicker />
             </div>
 
@@ -125,15 +125,6 @@ const Navigation = ({ onOpenAddTrade }) => {
                     marginLeft: '0.2rem',
                     fontFamily: 'monospace'
                   }}>⌘K</kbd>
-                </button>
-
-                <button
-                  onClick={() => onOpenAddTrade?.()}
-                  className="btn btn-primary mobile-only"
-                  style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem', gap: '0.25rem' }}
-                  title="Log Trade"
-                >
-                  <Plus size={14} strokeWidth={2.5} /> <span>Trade</span>
                 </button>
 
                 <Link to="/profile" className="user-pill desktop-only" title="Profile & Settings">
@@ -181,6 +172,38 @@ const Navigation = ({ onOpenAddTrade }) => {
           </div>
         </div>
       </nav>
+
+      {isAuthenticated && (
+        <nav className="mobile-bottom-nav" aria-label="Primary Mobile Navigation">
+          <Link to="/" className={`mobile-bottom-item ${location.pathname === '/' ? 'active' : ''}`} onClick={closeSidebar}>
+            <LayoutDashboard size={19} />
+            <span>Home</span>
+          </Link>
+          <Link to="/calendar" className={`mobile-bottom-item ${location.pathname === '/calendar' ? 'active' : ''}`} onClick={closeSidebar}>
+            <Calendar size={19} />
+            <span>Calendar</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => { closeSidebar(); onOpenAddTrade?.(); }}
+            className="mobile-bottom-item mobile-bottom-action"
+            aria-label="Log Trade"
+          >
+            <span className="mobile-bottom-plus">
+              <Plus size={19} strokeWidth={2.5} />
+            </span>
+            <span>Log</span>
+          </button>
+          <Link to="/trades" className={`mobile-bottom-item ${location.pathname === '/trades' ? 'active' : ''}`} onClick={closeSidebar}>
+            <History size={19} />
+            <span>Journal</span>
+          </Link>
+          <Link to="/profile" className={`mobile-bottom-item ${location.pathname === '/profile' ? 'active' : ''}`} onClick={closeSidebar}>
+            <User size={19} />
+            <span>Profile</span>
+          </Link>
+        </nav>
+      )}
 
       {/* Mobile Sidebar */}
       {isSidebarOpen && (
@@ -315,7 +338,7 @@ const AppContent = () => {
   };
 
   return (
-    <div className="main-content">
+    <div className={`main-content ${isAuthenticated ? 'has-mobile-bottom-nav' : ''}`}>
       <Navigation onOpenAddTrade={() => setIsGlobalModalOpen(true)} />
       <Suspense fallback={<Loader text="Synchronizing Node Interface" fullScreen />}>
         <Routes>

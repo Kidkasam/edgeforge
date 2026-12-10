@@ -130,7 +130,7 @@ export default function AccountRuleModal({ isOpen, onClose, account }) {
                         </div>
                     </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
+                    <div className="modal-actions-row">
                         <button type="button" onClick={onClose} className="btn btn-glass">
                             Cancel
                         </button>

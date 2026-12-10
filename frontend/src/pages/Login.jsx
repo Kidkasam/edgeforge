@@ -194,9 +194,9 @@ const Login = () => {
                 </form>
 
                 <div style={{ marginTop: '2.5rem', textAlign: 'center', borderTop: '1px solid var(--border-color)', paddingTop: '1.5rem' }}>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                        Need a sovereign analytical node?{' '}
-                        <Link to="/register" style={{ color: 'var(--primary-light)', fontWeight: '700', textDecoration: 'none' }}>
+                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem' }}>
+                        <span>Need a sovereign analytical node?</span>
+                        <Link to="/register" style={{ color: 'var(--primary-light)', fontWeight: '700', textDecoration: 'none', display: 'inline-block', padding: '0.25rem 0.65rem' }}>
                             Forge Access Here
                         </Link>
                     </p>

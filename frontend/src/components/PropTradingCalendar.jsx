@@ -755,6 +755,8 @@ export default function PropTradingCalendar({
                     display: flex;
                     justify-content: space-between;
                     align-items: center;
+                    gap: 0.45rem;
+                    flex-wrap: wrap;
                 }
                 .prop-kpi-label {
                     font-size: 0.72rem;
@@ -768,6 +770,8 @@ export default function PropTradingCalendar({
                     font-weight: 800;
                     padding: 0.15rem 0.5rem;
                     border-radius: 6px;
+                    white-space: nowrap;
+                    flex-shrink: 0;
                 }
                 .badge-pos {
                     background: rgba(16, 185, 129, 0.15);
@@ -1062,12 +1066,12 @@ export default function PropTradingCalendar({
                 .prop-modal-backdrop {
                     position: fixed;
                     inset: 0;
-                    background: rgba(0, 0, 0, 0.75);
-                    backdrop-filter: blur(10px);
+                    background: rgba(0, 0, 0, 0.78);
+                    backdrop-filter: blur(12px);
                     display: flex;
                     align-items: center;
                     justify-content: center;
-                    z-index: 1000;
+                    z-index: 7000;
                     padding: 1.5rem;
                 }
                 .prop-day-modal {
@@ -1230,7 +1234,7 @@ export default function PropTradingCalendar({
 
                 /* Screenshot Zoom */
                 .zoom-backdrop {
-                    z-index: 1100;
+                    z-index: 7500;
                 }
                 .prop-screenshot-modal {
                     background: var(--surface-100);
@@ -1289,22 +1293,46 @@ export default function PropTradingCalendar({
 
                 @media (max-width: 768px) {
                     .prop-calendar-header-card {
-                        padding: 1.25rem;
+                        padding: 1.15rem 1rem;
                     }
                     .prop-header-top {
                         flex-direction: column;
-                        align-items: flex-start;
+                        align-items: stretch;
                     }
                     .prop-calendar-nav-controls {
                         width: 100%;
+                        flex-wrap: wrap;
                         justify-content: space-between;
+                        gap: 0.5rem;
+                    }
+                    .prop-calendar-nav-controls .btn-today-pill {
+                        flex: 1;
+                        text-align: center;
+                        min-height: 44px;
+                    }
+                    .prop-calendar-nav-controls .btn-icon-nav {
+                        min-width: 44px;
+                        min-height: 44px;
+                    }
+                    .prop-calendar-nav-controls .btn-prop-log {
+                        width: 100%;
+                        justify-content: center;
+                        margin-top: 0.2rem;
                     }
                     .prop-kpi-strip {
-                        grid-template-columns: 1fr;
+                        grid-template-columns: repeat(2, 1fr);
+                        gap: 0.65rem;
+                    }
+                    .prop-kpi-card {
+                        padding: 0.9rem;
+                    }
+                    .prop-kpi-val {
+                        font-size: 1.15rem;
                     }
                     .prop-calendar-grid-card {
                         padding: 1rem 0.75rem;
                         overflow-x: auto;
+                        -webkit-overflow-scrolling: touch;
                     }
                     .prop-calendar-headers-row,
                     .prop-calendar-week-row {
@@ -1312,6 +1340,30 @@ export default function PropTradingCalendar({
                     }
                     .prop-modal-stats-grid {
                         grid-template-columns: repeat(2, 1fr);
+                    }
+                }
+
+                @media (max-width: 640px) {
+                    .prop-modal-backdrop {
+                        align-items: flex-end;
+                        padding: 0;
+                    }
+                    .prop-day-modal {
+                        max-width: 100%;
+                        max-height: 92dvh;
+                        border-bottom-left-radius: 0;
+                        border-bottom-right-radius: 0;
+                        padding: 1.25rem 1rem calc(1.25rem + env(safe-area-inset-bottom, 0px));
+                        gap: 1rem;
+                    }
+                    .prop-trade-card-row {
+                        flex-wrap: wrap;
+                        gap: 0.65rem;
+                        padding: 0.85rem;
+                    }
+                    .btn-screenshot-preview {
+                        width: 100%;
+                        justify-content: center;
                     }
                 }
             `}</style>

@@ -36,18 +36,7 @@ export function ToastProvider({ children }) {
                 <div
                     role="region"
                     aria-label="Notifications"
-                    style={{
-                        position: 'fixed',
-                        bottom: '1.5rem',
-                        right: '1.5rem',
-                        zIndex: 9999,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '0.65rem',
-                        maxWidth: '380px',
-                        width: 'calc(100vw - 2rem)',
-                        pointerEvents: 'none',
-                    }}
+                    className="app-toast-stack"
                 >
                     {toasts.map((t) => {
                         const palette = {

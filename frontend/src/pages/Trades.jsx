@@ -201,7 +201,7 @@ const Trades = () => {
                     <h2 className="trades-title">Trade Journal</h2>
                     <p className="trades-subtitle">Audit, filter, and inspect your analytical trade logs.</p>
                 </div>
-                <div style={{ display: 'flex', gap: '0.65rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                <div className="trades-header-actions">
                     <button
                         onClick={handleExportCSV}
                         className="btn btn-secondary"
@@ -237,15 +237,12 @@ const Trades = () => {
 
             {isError && (
                 <div
-                    className="glass-card"
+                    className="glass-card mobile-actions-below"
                     style={{
                         padding: '1rem 1.25rem',
                         borderColor: 'rgba(244, 63, 94, 0.35)',
-                        display: 'flex',
                         justifyContent: 'space-between',
-                        alignItems: 'center',
                         gap: '1rem',
-                        flexWrap: 'wrap',
                     }}
                 >
                     <span style={{ color: 'var(--danger)', fontSize: '0.85rem', fontWeight: '700' }}>
