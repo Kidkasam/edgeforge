@@ -1,4 +1,6 @@
 from django.contrib.auth.models import User
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from ..models import Strategy, Trade, TradingAccount
@@ -13,13 +15,22 @@ class UserRegisterSerializer(serializers.ModelSerializer):
         fields = ['username', 'email', 'password']
 
     def validate_username(self, value):
-        if User.objects.filter(username=value).exists():
-            raise serializers.ValidationError("Username already exists")
-        return value
+        cleaned = value.strip()
+        if User.objects.filter(username__iexact=cleaned).exists():
+            raise serializers.ValidationError("Username already exists.")
+        return cleaned
 
     def validate_email(self, value):
-        if User.objects.filter(email=value).exists():
-            raise serializers.ValidationError("Email already exists")
+        cleaned = value.strip().lower()
+        if User.objects.filter(email__iexact=cleaned).exists():
+            raise serializers.ValidationError("An account with this email already exists.")
+        return cleaned
+
+    def validate_password(self, value):
+        try:
+            validate_password(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(list(exc.messages))
         return value
 
     def create(self, validated_data):
@@ -31,6 +42,32 @@ class UserRegisterSerializer(serializers.ModelSerializer):
         user.set_password(validated_data['password'])
         user.save()
         return user
+
+
+class ForgotPasswordSerializer(serializers.Serializer):
+    email = serializers.EmailField(required=True)
+
+
+class VerifyResetCodeSerializer(serializers.Serializer):
+    token = serializers.CharField(required=False, allow_blank=True)
+    email = serializers.EmailField(required=False, allow_blank=True)
+    code = serializers.CharField(required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        has_token = bool((attrs.get('token') or '').strip())
+        has_otp = bool((attrs.get('email') or '').strip() and (attrs.get('code') or '').strip())
+        if not has_token and not has_otp:
+            raise serializers.ValidationError("Provide either a reset token or both email and 6-digit code.")
+        return attrs
+
+
+class ResetPasswordSerializer(VerifyResetCodeSerializer):
+    new_password = serializers.CharField(write_only=True, min_length=8)
+
+
+class ChangePasswordSerializer(serializers.Serializer):
+    current_password = serializers.CharField(write_only=True, required=True)
+    new_password = serializers.CharField(write_only=True, min_length=8, required=True)
 
 
 class TradingAccountSerializer(serializers.ModelSerializer):
@@ -73,6 +110,12 @@ class TradeSerializer(serializers.ModelSerializer):
         if account is not None and request and account.user_id != request.user.id:
             raise serializers.ValidationError("You do not own this trading account.")
         return account
+
+    def validate(self, attrs):
+        for price_field in ('entry_price', 'exit_price', 'stop_loss', 'take_profit', 'lot_size'):
+            if price_field in attrs and attrs[price_field] is not None and attrs[price_field] <= 0:
+                raise serializers.ValidationError({price_field: f"{price_field.replace('_', ' ').title()} must be greater than zero."})
+        return attrs
 
 
 class StrategySerializer(serializers.ModelSerializer):

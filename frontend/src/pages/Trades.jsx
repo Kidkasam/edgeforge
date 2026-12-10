@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, X, SlidersHorizontal, Download } from 'lucide-react';
 import AddTradeModal from '../components/AddTradeModal';
 import DeleteConfirmModal from '../components/DeleteConfirmModal';
 import AccountSwitcher from '../components/AccountSwitcher';
 import { useAccount } from '../context/AccountContext';
+import { useToast } from '../context/ToastContext';
 import {
     useTradesQuery,
     useSaveTradeMutation,
@@ -24,13 +25,18 @@ const INITIAL_FILTERS = {
     buy_sell: '',
     trading_session: '',
     outcome: '',
+    date_from: '',
+    date_to: '',
     ordering: '-trade_date,-created_at',
 };
 
 const Trades = () => {
     const { accountParams } = useAccount();
+    const toast = useToast();
+
     const [currentPage, setCurrentPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
+    const [searchInput, setSearchInput] = useState('');
     const [filters, setFilters] = useState(INITIAL_FILTERS);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editData, setEditData] = useState(null);
@@ -39,6 +45,19 @@ const Trades = () => {
     const [selectedTradeIds, setSelectedTradeIds] = useState([]);
     const [bulkDeleteModalOpen, setBulkDeleteModalOpen] = useState(false);
     const [expandedNoteTradeId, setExpandedNoteTradeId] = useState(null);
+
+    // 300ms debounce for search queries
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setFilters((prev) => {
+                if (prev.search === searchInput) return prev;
+                return { ...prev, search: searchInput };
+            });
+            setCurrentPage(1);
+            setSelectedTradeIds([]);
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [searchInput]);
 
     const queryParams = useMemo(
         () => ({ ...filters, ...accountParams, page: currentPage, page_size: pageSize }),
@@ -69,6 +88,7 @@ const Trades = () => {
     };
 
     const resetFilters = () => {
+        setSearchInput('');
         setFilters(INITIAL_FILTERS);
         setCurrentPage(1);
         setSelectedTradeIds([]);
@@ -115,15 +135,27 @@ const Trades = () => {
         return { totalPnl, totalPips, winRate, count: totalCount };
     }, [trades, totalCount]);
 
+    const handleExportCSV = () => {
+        const exported = exportTradesToCSV(trades);
+        if (exported) {
+            toast.success(`Exported ${trades.length} trade records to CSV.`);
+        } else {
+            toast.info('No trade records to export in the current view.');
+        }
+    };
+
     const handleSaveTrade = async (tradeData) => {
         try {
             await saveMutation.mutateAsync({ id: editData?.id, tradeData });
             setIsModalOpen(false);
+            toast.success(editData ? 'Trade record updated.' : 'Trade logged to ledger.');
             setEditData(null);
         } catch (err) {
             console.error('Failed to save trade:', err);
-            const errorMsg = err.response?.data ? JSON.stringify(err.response.data) : err.message;
-            alert(`Failed to save trade: ${errorMsg}`);
+            const errorMsg = err.response?.data
+                ? Object.entries(err.response.data).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(' ') : v}`).join('; ')
+                : err.message;
+            toast.error(`Failed to save trade: ${errorMsg}`);
         }
     };
 
@@ -133,25 +165,30 @@ const Trades = () => {
             await deleteMutation.mutateAsync(deleteModal.id);
             setSelectedTradeIds((prev) => prev.filter((id) => id !== deleteModal.id));
             setDeleteModal({ open: false, id: null, name: '' });
+            toast.success('Trade record deleted.');
         } catch (err) {
             console.error('Delete failed:', err);
-            alert('Failed to delete trade.');
+            toast.error('Failed to delete trade.');
         }
     };
 
     const confirmBulkDelete = async () => {
         if (selectedTradeIds.length === 0) return;
+        const count = selectedTradeIds.length;
         try {
             await bulkDeleteMutation.mutateAsync(selectedTradeIds);
             setSelectedTradeIds([]);
             setBulkDeleteModalOpen(false);
+            toast.success(`Removed ${count} trade record${count > 1 ? 's' : ''}.`);
         } catch (err) {
             console.error('Batch delete failed:', err);
-            alert('Failed to delete selected trades.');
+            toast.error('Failed to delete selected trades.');
         }
     };
 
-    const hasActiveFilters = Boolean(filters.search || filters.buy_sell || filters.trading_session || filters.outcome);
+    const hasActiveFilters = Boolean(
+        searchInput || filters.search || filters.buy_sell || filters.trading_session || filters.outcome || filters.date_from || filters.date_to
+    );
 
     return (
         <div className="trades-page-container">
@@ -166,7 +203,7 @@ const Trades = () => {
                 </div>
                 <div style={{ display: 'flex', gap: '0.65rem', alignItems: 'center', flexWrap: 'wrap' }}>
                     <button
-                        onClick={() => exportTradesToCSV(trades)}
+                        onClick={handleExportCSV}
                         className="btn btn-secondary"
                         style={{ padding: '0.65rem 1.15rem', fontSize: '0.84rem' }}
                         title="Download CSV Ledger for Prop Firm Audits"
@@ -188,6 +225,9 @@ const Trades = () => {
             <TradesEnvMiniStrip />
 
             <TradesFilterBar
+                searchInput={searchInput}
+                onSearchChange={setSearchInput}
+                onClearSearch={() => setSearchInput('')}
                 filters={filters}
                 onFilterChange={handleFilterChange}
                 onUpdateFilters={handleUpdateFilters}

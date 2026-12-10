@@ -71,6 +71,14 @@ REST_FRAMEWORK = {
         'rest_framework.filters.SearchFilter',
         'rest_framework.filters.OrderingFilter',
     ],
+    'DEFAULT_THROTTLE_CLASSES': [
+        'rest_framework.throttling.ScopedRateThrottle',
+    ],
+    'DEFAULT_THROTTLE_RATES': {
+        'auth_burst': '20/minute',
+        'password_reset_request': '5/minute',
+        'password_reset_confirm': '20/minute',
+    },
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 10,
 }
@@ -239,7 +247,15 @@ EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True') == 'True'
 EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'noreply@edgeforge.com')
-EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', 3))
+EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', 5))
+
+# Resend Transactional Email & Frontend URL
+RESEND_API_KEY = os.getenv('RESEND_API_KEY', '')
+RESEND_FROM_EMAIL = os.getenv('RESEND_FROM_EMAIL', 'EdgeForge <onboarding@resend.dev>')
+FRONTEND_URL = os.getenv(
+    'FRONTEND_URL',
+    'http://localhost:5173' if DEBUG else 'https://edgeforge-nu.vercel.app',
+).rstrip('/')
 
 STORAGES = {
     "default": {

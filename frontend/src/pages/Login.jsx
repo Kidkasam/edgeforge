@@ -51,7 +51,7 @@ const Login = () => {
                         gap: '0.4rem',
                         margin: '0 auto 1rem auto',
                         padding: '0.25rem 0.65rem',
-                        borderRadius: '9999px',
+                        borderRadius: 'var(--radius-sm)',
                         background: 'var(--primary-glow-subtle)',
                         color: 'var(--primary-light)',
                         fontSize: '0.72rem',
@@ -100,7 +100,7 @@ const Login = () => {
                         <input
                             className="input-field"
                             type="text"
-                            placeholder="Username / Sovereign ID"
+                            placeholder="Username or Email"
                             value={username}
                             onChange={(e) => setUsername(e.target.value)}
                             required
@@ -108,7 +108,7 @@ const Login = () => {
                         />
                     </div>
 
-                    <div className="input-group" style={{ marginBottom: '2rem' }}>
+                    <div className="input-group" style={{ marginBottom: '0.65rem' }}>
                         <Lock size={17} style={{ position: 'absolute', left: '1.15rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 1 }} />
                         <input
                             className="input-field"
@@ -138,6 +138,20 @@ const Login = () => {
                         >
                             {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                         </button>
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '1.5rem' }}>
+                        <Link
+                            to="/forgot-password"
+                            style={{
+                                fontSize: '0.8rem',
+                                fontWeight: '700',
+                                color: 'var(--primary-light)',
+                                textDecoration: 'none',
+                            }}
+                        >
+                            Forgot password?
+                        </Link>
                     </div>
 
                     <button
@@ -174,7 +188,7 @@ const Login = () => {
                                 opacity: 0.85
                             }}
                         >
-                            ⚡ Autofill Demo Node Credentials
+                            Autofill Demo Credentials
                         </button>
                     </div>
                 </form>

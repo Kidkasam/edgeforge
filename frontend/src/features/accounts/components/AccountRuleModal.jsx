@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Shield, X, Save } from 'lucide-react';
 import { useUpdateAccountRules } from '../hooks/useAccounts';
+import { useToast } from '../../../context/ToastContext';
 
 export default function AccountRuleModal({ isOpen, onClose, account }) {
     const updateRules = useUpdateAccountRules();
+    const toast = useToast();
     const [form, setForm] = useState({
         starting_balance: '100000',
         daily_loss_limit: '2500',
@@ -42,10 +44,11 @@ export default function AccountRuleModal({ isOpen, onClose, account }) {
                     currency: form.currency || 'USD',
                 },
             });
+            toast.success(`Risk limits saved for ${account.name}.`);
             onClose();
         } catch (err) {
             console.error('Failed to update account rules:', err);
-            alert('Could not update account risk parameters.');
+            toast.error('Could not update account risk parameters.');
         }
     };
 

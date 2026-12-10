@@ -13,11 +13,15 @@ from .api.analytics import (
     StatisticsView,
 )
 from .api.auth import (
+    ChangePasswordAPIView,
+    ForgotPasswordAPIView,
     LoginAPIView,
     LogoutAPIView,
     RegisterAPIView,
+    ResetPasswordAPIView,
     UserView,
     VerifyEmailAPIView,
+    VerifyResetCodeAPIView,
 )
 from .api.trades import StrategyViewSet, TradeViewSet
 
@@ -31,6 +35,10 @@ urlpatterns = [
     path('auth/register/', RegisterAPIView.as_view(), name='register'),
     path('auth/login/', LoginAPIView.as_view(), name='login'),
     path('auth/logout/', LogoutAPIView.as_view(), name='logout'),
+    path('auth/forgot-password/', ForgotPasswordAPIView.as_view(), name='forgot-password'),
+    path('auth/verify-reset-code/', VerifyResetCodeAPIView.as_view(), name='verify-reset-code'),
+    path('auth/reset-password/', ResetPasswordAPIView.as_view(), name='reset-password'),
+    path('auth/change-password/', ChangePasswordAPIView.as_view(), name='change-password'),
     path('auth/verify-email/<str:token>/', VerifyEmailAPIView.as_view(), name='verify-email'),
     path('auth/token/', obtain_auth_token, name='api-token'),
     path('auth/jwt/token/', TokenObtainPairView.as_view(), name='jwt-token-obtain'),

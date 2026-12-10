@@ -10,12 +10,16 @@ from .api.analytics import (
     StatisticsView,
 )
 from .api.auth import (
+    ChangePasswordAPIView,
     CsrfExemptSessionAuthentication,
+    ForgotPasswordAPIView,
     LoginAPIView,
     LogoutAPIView,
     RegisterAPIView,
+    ResetPasswordAPIView,
     UserView,
     VerifyEmailAPIView,
+    VerifyResetCodeAPIView,
 )
 from .api.trades import CustomPagination, StrategyViewSet, TradeViewSet
 
@@ -34,6 +38,10 @@ __all__ = [
     'RegisterAPIView',
     'LoginAPIView',
     'LogoutAPIView',
+    'ForgotPasswordAPIView',
+    'VerifyResetCodeAPIView',
+    'ResetPasswordAPIView',
+    'ChangePasswordAPIView',
     'VerifyEmailAPIView',
     'UserView',
 ]

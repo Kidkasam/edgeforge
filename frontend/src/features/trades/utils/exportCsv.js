@@ -1,7 +1,6 @@
 export function exportTradesToCSV(trades) {
     if (!trades || trades.length === 0) {
-        alert('No trade records to export in the current view.');
-        return;
+        return false;
     }
 
     const headers = [
@@ -39,4 +38,5 @@ export function exportTradesToCSV(trades) {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    return true;
 }

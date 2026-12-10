@@ -22,10 +22,11 @@ export const AuthProvider = ({ children }) => {
 
     const login = async (usernameInput, password) => {
         const data = await authService.login(usernameInput, password);
+        const resolvedUsername = data.username || usernameInput;
         setToken(data.token);
-        setUsername(usernameInput);
+        setUsername(resolvedUsername);
         setIsAuthenticated(true);
-        localStorage.setItem('username', usernameInput);
+        localStorage.setItem('username', resolvedUsername);
         queryClient.clear();
         return data;
     };

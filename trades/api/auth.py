@@ -1,7 +1,8 @@
-from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
-from django.core.mail import send_mail
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Q
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import permissions, status
@@ -13,7 +14,20 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from ..models import EmailVerification
-from .serializers import UserRegisterSerializer
+from ..services.email import send_welcome_email
+from ..services.password_reset import (
+    PasswordResetError,
+    confirm_password_reset,
+    request_password_reset,
+    verify_reset_credentials,
+)
+from .serializers import (
+    ChangePasswordSerializer,
+    ForgotPasswordSerializer,
+    ResetPasswordSerializer,
+    UserRegisterSerializer,
+    VerifyResetCodeSerializer,
+)
 
 
 class CsrfExemptSessionAuthentication(SessionAuthentication):
@@ -28,6 +42,7 @@ API_AUTH_CLASSES = [TokenAuthentication, JWTAuthentication, CsrfExemptSessionAut
 class RegisterAPIView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_scope = 'auth_burst'
 
     def post(self, request):
         try:
@@ -35,23 +50,20 @@ class RegisterAPIView(APIView):
             if serializer.is_valid():
                 user = serializer.save()
                 user.is_active = True
-                user.save()
+                user.save(update_fields=['is_active'])
 
                 token, _ = Token.objects.get_or_create(user=user)
 
-                if getattr(settings, 'EMAIL_HOST_USER', None):
-                    try:
-                        verification, _ = EmailVerification.objects.get_or_create(user=user)
-                        verify_url = f"{request.scheme}://{request.get_host()}/api/auth/verify-email/{verification.token}/"
-                        send_mail(
-                            'Welcome to Edgeforge',
-                            f'Welcome to Edgeforge! Your account is active. Link: {verify_url}',
-                            settings.DEFAULT_FROM_EMAIL,
-                            [user.email],
-                            fail_silently=True,
-                        )
-                    except Exception as e:
-                        print(f"Non-blocking registration email note: {e}")
+                try:
+                    verification, _ = EmailVerification.objects.get_or_create(user=user)
+                    verify_url = f"{request.scheme}://{request.get_host()}/api/auth/verify-email/{verification.token}/"
+                    send_welcome_email(
+                        username=user.username,
+                        to_email=user.email,
+                        verify_url=verify_url,
+                    )
+                except Exception as e:
+                    print(f"Non-blocking registration email note: {e}")
 
                 return Response(
                     {
@@ -74,17 +86,28 @@ class RegisterAPIView(APIView):
 class LoginAPIView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_scope = 'auth_burst'
 
     def post(self, request):
-        username = request.data.get('username')
-        password = request.data.get('password')
+        identifier = (request.data.get('username') or request.data.get('email') or '').strip()
+        password = request.data.get('password') or ''
 
-        user_check = User.objects.filter(username=username).first()
+        if not identifier or not password:
+            return Response(
+                {"error": "Username/email and password are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user_check = User.objects.filter(
+            Q(username__iexact=identifier) | Q(email__iexact=identifier)
+        ).first()
+
         if user_check and not user_check.is_active and user_check.check_password(password):
             user_check.is_active = True
-            user_check.save()
+            user_check.save(update_fields=['is_active'])
 
-        user = authenticate(username=username, password=password)
+        auth_username = user_check.username if user_check else identifier
+        user = authenticate(username=auth_username, password=password)
         if user:
             login(request, user)
             token, _ = Token.objects.get_or_create(user=user)
@@ -107,6 +130,126 @@ class LogoutAPIView(APIView):
             Token.objects.filter(user=request.user).delete()
         logout(request)
         return Response({"message": "Logged out successfully"})
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class ForgotPasswordAPIView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_scope = 'password_reset_request'
+
+    def post(self, request):
+        serializer = ForgotPasswordSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        email = serializer.validated_data['email']
+        origin = request.headers.get('Origin')
+        request_password_reset(email=email, origin_header=origin)
+
+        return Response(
+            {
+                "message": "If an account exists for that email, we have sent password reset instructions and a 6-digit security code."
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class VerifyResetCodeAPIView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_scope = 'password_reset_confirm'
+
+    def post(self, request):
+        serializer = VerifyResetCodeSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            record = verify_reset_credentials(
+                token=serializer.validated_data.get('token'),
+                email=serializer.validated_data.get('email'),
+                code=serializer.validated_data.get('code'),
+            )
+            return Response(
+                {
+                    "valid": True,
+                    "username": record.user.username,
+                    "email": record.user.email,
+                },
+                status=status.HTTP_200_OK,
+            )
+        except PasswordResetError as exc:
+            return Response({"valid": False, "error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class ResetPasswordAPIView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_scope = 'password_reset_confirm'
+
+    def post(self, request):
+        serializer = ResetPasswordSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        data = serializer.validated_data
+        try:
+            confirm_password_reset(
+                new_password=data['new_password'],
+                token=data.get('token'),
+                email=data.get('email'),
+                code=data.get('code'),
+            )
+            return Response(
+                {"message": "Password reset successfully. You can now sign in with your new password."},
+                status=status.HTTP_200_OK,
+            )
+        except PasswordResetError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except DjangoValidationError as exc:
+            return Response({"error": " ".join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class ChangePasswordAPIView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    authentication_classes = API_AUTH_CLASSES
+
+    def post(self, request):
+        serializer = ChangePasswordSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        user = request.user
+        current_password = serializer.validated_data['current_password']
+        new_password = serializer.validated_data['new_password']
+
+        if not user.check_password(current_password):
+            return Response(
+                {"error": "Current password is incorrect."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            validate_password(new_password, user=user)
+        except DjangoValidationError as exc:
+            return Response({"error": " ".join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
+
+        user.set_password(new_password)
+        user.save(update_fields=['password'])
+
+        Token.objects.filter(user=user).delete()
+        new_token = Token.objects.create(user=user)
+        return Response(
+            {
+                "message": "Password updated successfully.",
+                "token": new_token.key,
+                "username": user.username,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class VerifyEmailAPIView(APIView):
@@ -148,6 +291,13 @@ class UserView(APIView):
 
     def put(self, request):
         user = request.user
-        user.email = request.data.get('email', user.email)
-        user.save()
-        return Response({"message": "Profile updated successfully"})
+        new_email = (request.data.get('email') or '').strip().lower()
+        if new_email and new_email != user.email.lower():
+            if User.objects.filter(email__iexact=new_email).exclude(pk=user.pk).exists():
+                return Response(
+                    {"error": "This email address is already in use."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            user.email = new_email
+            user.save(update_fields=['email'])
+        return Response({"message": "Profile updated successfully", "email": user.email})

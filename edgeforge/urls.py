@@ -1,6 +1,8 @@
 from django.contrib import admin
-from django.urls import path, include
+from django.db import connection
 from django.http import JsonResponse
+from django.urls import include, path
+
 
 def home_view(request):
     return JsonResponse({
@@ -8,11 +10,29 @@ def home_view(request):
         "status": "Online",
         "admin_panel": "/admin/",
         "api_documentation": "/api/",
-        "frontend": "https://edgeforge-nu.vercel.app"
+        "health_check": "/api/health/",
+        "frontend": "https://edgeforge-nu.vercel.app",
     })
+
+
+def health_view(request):
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+        db_ok = True
+    except Exception:
+        db_ok = False
+
+    status_code = 200 if db_ok else 503
+    return JsonResponse(
+        {"status": "healthy" if db_ok else "degraded", "database": db_ok},
+        status=status_code,
+    )
+
 
 urlpatterns = [
     path('', home_view, name='home'),
+    path('api/health/', health_view, name='health-check'),
     path('admin/', admin.site.urls),
     path('api/', include('trades.urls')),
 ]

@@ -27,7 +27,7 @@ api.interceptors.response.use(
 
         if (status === 401 || status === 403) {
             const hadToken = !!localStorage.getItem('token');
-            const isLoginAttempt = error.config?.url?.includes('auth/token/');
+            const isLoginAttempt = error.config?.url?.includes('auth/login/') || error.config?.url?.includes('auth/token/');
             if (hadToken && !isLoginAttempt) {
                 localStorage.removeItem('token');
                 localStorage.removeItem('username');
@@ -59,7 +59,7 @@ export const warmupBackend = () => {
 
 export const authService = {
     login: async (username, password) => {
-        const response = await api.post('auth/token/', { username, password });
+        const response = await api.post('auth/login/', { username, password });
         if (response.data.token) {
             localStorage.setItem('token', response.data.token);
         }
@@ -71,6 +71,22 @@ export const authService = {
     },
     register: async (userData) => {
         return api.post('auth/register/', userData);
+    },
+    forgotPassword: async (email) => {
+        const response = await api.post('auth/forgot-password/', { email });
+        return response.data;
+    },
+    verifyResetCode: async (payload) => {
+        const response = await api.post('auth/verify-reset-code/', payload);
+        return response.data;
+    },
+    resetPassword: async (payload) => {
+        const response = await api.post('auth/reset-password/', payload);
+        return response.data;
+    },
+    changePassword: async (payload) => {
+        const response = await api.post('auth/change-password/', payload);
+        return response.data;
     },
 };
 

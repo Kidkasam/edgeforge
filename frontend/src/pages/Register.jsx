@@ -2,8 +2,9 @@ import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { authService } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { Sparkles, ArrowRight, User, Mail, Lock, Eye, EyeOff, AlertCircle } from 'lucide-react';
+import { ArrowRight, User, Mail, Lock, Eye, EyeOff, AlertCircle, Shield } from 'lucide-react';
 import Logo from '../components/Logo';
+import PasswordStrengthBar from '../components/PasswordStrengthBar';
 
 const Register = () => {
     const [formData, setFormData] = useState({
@@ -73,7 +74,7 @@ const Register = () => {
                         gap: '0.4rem',
                         margin: '0 auto 1rem auto',
                         padding: '0.25rem 0.65rem',
-                        borderRadius: '9999px',
+                        borderRadius: 'var(--radius-sm)',
                         background: 'var(--accent-glow)',
                         color: 'var(--accent-light)',
                         fontSize: '0.72rem',
@@ -81,7 +82,7 @@ const Register = () => {
                         letterSpacing: '0.05em',
                         textTransform: 'uppercase'
                     }}>
-                        <Sparkles size={13} /> New Node Initialization
+                        <Shield size={13} /> Account Registration
                     </div>
                     <h2 style={{
                         fontSize: '2rem',
@@ -177,6 +178,8 @@ const Register = () => {
                             {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                         </button>
                     </div>
+
+                    <PasswordStrengthBar password={formData.password} />
 
                     <div className="input-group" style={{ marginBottom: '2rem' }}>
                         <Lock size={17} style={{ position: 'absolute', left: '1.15rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 1 }} />

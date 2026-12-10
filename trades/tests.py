@@ -1,12 +1,18 @@
 from datetime import date, timedelta
 from decimal import Decimal
+from unittest.mock import MagicMock, patch
 from django.contrib.auth.models import User
-from django.test import TestCase
+from django.core import mail
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
 
-from .models import Trade, TradingAccount
+from .models import PasswordResetToken, Trade, TradingAccount
+from .services.email import send_password_reset_email
+from .services.password_reset import request_password_reset
 from .services.pnl import calculate_trade_metrics
 from .services.risk_engine import AccountRuleConfig, evaluate_account_risk
 
@@ -191,3 +197,154 @@ class ModularApiTests(APITestCase):
         )
         resp = self.client.get(f'/api/accounts/{other_acct.id}/')
         self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_negative_trade_price_rejected(self):
+        resp = self.client.post(
+            '/api/trades/',
+            {
+                'market_pair': 'EURUSD',
+                'buy_sell': 'BUY',
+                'entry_price': -1.10,
+                'exit_price': 1.12,
+                'stop_loss': 1.09,
+                'take_profit': 1.15,
+                'lot_size': 1.0,
+                'trade_date': date.today().isoformat(),
+            },
+            format='json',
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class PasswordResetAndAuthTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(
+            username='sovereign_trader',
+            email='trader@edgeforge.test',
+            password='OldStrongPassword123!',
+        )
+        self.token, _ = Token.objects.get_or_create(user=self.user)
+
+    def test_forgot_password_anti_enumeration(self):
+        resp = self.client.post(
+            '/api/auth/forgot-password/',
+            {'email': 'nonexistent@edgeforge.test'},
+            format='json',
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_forgot_and_reset_password_via_otp_and_revokes_tokens(self):
+        resp = self.client.post(
+            '/api/auth/forgot-password/',
+            {'email': self.user.email},
+            format='json',
+            HTTP_ORIGIN='http://localhost:5173',
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mail.outbox), 1)
+        body = mail.outbox[0].body
+
+        import re
+        code_match = re.search(r'security code:\s*(\d{6})', body)
+        self.assertIsNotNone(code_match)
+        otp = code_match.group(1)
+
+        # Wrong OTP increments attempts; after 5 failed attempts locks token
+        for _ in range(5):
+            bad_resp = self.client.post(
+                '/api/auth/verify-reset-code/',
+                {'email': self.user.email, 'code': '000000'},
+                format='json',
+            )
+            self.assertEqual(bad_resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Even valid code should now fail because max attempts exceeded
+        locked_resp = self.client.post(
+            '/api/auth/verify-reset-code/',
+            {'email': self.user.email, 'code': otp},
+            format='json',
+        )
+        self.assertEqual(locked_resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Reset cooldown timestamp to test fresh reset via link token
+        PasswordResetToken.objects.filter(user=self.user).update(
+            created_at=timezone.now() - timedelta(minutes=5)
+        )
+        mail.outbox.clear()
+        self.assertTrue(request_password_reset(self.user.email, origin_header='http://localhost:5173'))
+        self.assertEqual(len(mail.outbox), 1)
+
+        link_match = re.search(r'token=([A-Za-z0-9_\-]+)', mail.outbox[0].body)
+        self.assertIsNotNone(link_match)
+        raw_token = link_match.group(1)
+
+        verify_resp = self.client.post(
+            '/api/auth/verify-reset-code/',
+            {'token': raw_token},
+            format='json',
+        )
+        self.assertEqual(verify_resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(verify_resp.data['valid'])
+
+        reset_resp = self.client.post(
+            '/api/auth/reset-password/',
+            {'token': raw_token, 'new_password': 'NewInstitutionalPass!99'},
+            format='json',
+        )
+        self.assertEqual(reset_resp.status_code, status.HTTP_200_OK)
+
+        # Old token must be revoked
+        self.assertFalse(Token.objects.filter(key=self.token.key).exists())
+
+        # Can login using email + new password
+        login_resp = self.client.post(
+            '/api/auth/login/',
+            {'username': self.user.email, 'password': 'NewInstitutionalPass!99'},
+            format='json',
+        )
+        self.assertEqual(login_resp.status_code, status.HTTP_200_OK)
+        self.assertIn('token', login_resp.data)
+        self.assertEqual(login_resp.data['username'], self.user.username)
+
+    def test_authenticated_change_password_rotates_token(self):
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.token.key}')
+        resp = self.client.post(
+            '/api/auth/change-password/',
+            {
+                'current_password': 'OldStrongPassword123!',
+                'new_password': 'RotatedPassword!456',
+            },
+            format='json',
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        new_token = resp.data['token']
+        self.assertNotEqual(new_token, self.token.key)
+        self.assertFalse(Token.objects.filter(key=self.token.key).exists())
+
+    @override_settings(
+        EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend',
+        RESEND_API_KEY='re_test_key_123',
+        RESEND_FROM_EMAIL='EdgeForge <onboarding@resend.dev>',
+    )
+    @patch('trades.services.email.requests.post')
+    def test_resend_email_dispatch_payload(self, mock_post):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_post.return_value = mock_resp
+
+        sent = send_password_reset_email(
+            username='sovereign_trader',
+            to_email='trader@edgeforge.test',
+            reset_url='https://edgeforge-nu.vercel.app/reset-password?token=abc',
+            otp_code='654321',
+        )
+        self.assertTrue(sent)
+        mock_post.assert_called_once()
+        _, kwargs = mock_post.call_args
+        self.assertEqual(kwargs['headers']['Authorization'], 'Bearer re_test_key_123')
+        self.assertEqual(kwargs['json']['from'], 'EdgeForge <onboarding@resend.dev>')
+        self.assertEqual(kwargs['json']['to'], ['trader@edgeforge.test'])
+        self.assertIn('654321', kwargs['json']['html'])
+        self.assertIn('token=abc', kwargs['json']['html'])
