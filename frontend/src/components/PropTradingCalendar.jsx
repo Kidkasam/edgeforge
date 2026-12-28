@@ -19,8 +19,10 @@ export default function PropTradingCalendar({
     currentDate: controlledDate,
     onMonthChange,
 }) {
-    const today = new Date();
-    const [internalDate, setInternalDate] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
+    const today = useMemo(() => new Date(), []);
+    const [internalDate, setInternalDate] = useState(
+        () => new Date(today.getFullYear(), today.getMonth(), 1),
+    );
     const currentDate = controlledDate || internalDate;
     const setMonthDate = (nextDate) => {
         if (onMonthChange) {
@@ -103,7 +105,6 @@ export default function PropTradingCalendar({
         let worstDay = { pnl: Infinity, date: null };
 
         for (let day = 1; day <= daysInMonth; day++) {
-            const currentDayObj = new Date(year, month, day);
             const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
             const dayTrades = tradesByDate[dateKey] || [];
 
@@ -383,7 +384,6 @@ export default function PropTradingCalendar({
 
                                     const isWin = day.status === 'win';
                                     const isLoss = day.status === 'loss';
-                                    const isBe = day.status === 'be';
                                     const hasTrades = day.hasTrades;
 
                                     return (
@@ -393,7 +393,7 @@ export default function PropTradingCalendar({
                                             className={`prop-day-cell cell-active-month ${hasTrades ? `cell-status-${day.status} cell-interactive` : 'cell-empty'} ${day.isToday ? 'cell-today' : ''}`}
                                         >
                                             <div className="prop-day-top-bar">
-                                                <span className={`prop-day-num ${day.isToday ? 'prop-today-badge' : ''}`}>
+                                                <span className={`prop-day-num font-tabular ${day.isToday ? 'prop-today-badge' : ''}`}>
                                                     {day.dayNumber}
                                                 </span>
                                                 {hasTrades && (

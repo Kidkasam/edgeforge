@@ -1,10 +1,34 @@
 from decimal import Decimal
+from zoneinfo import available_timezones
+
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
+from PIL import Image, UnidentifiedImageError
 from rest_framework import serializers
 
-from ..models import Strategy, Trade, TradingAccount, UserProfile
+from ..models import (
+    AlertNotification,
+    BrokerSyncKey,
+    DailyJournalEntry,
+    EconomicEvent,
+    ImportBatch,
+    MistakeTag,
+    ShareLink,
+    Strategy,
+    Trade,
+    TradeComment,
+    TradeExecution,
+    TradeImage,
+    TradingAccount,
+    UserProfile,
+    UserSubscription,
+)
+from ..services.pnl import requires_quote_conversion
+
+MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024
+ALLOWED_IMAGE_FORMATS = {'JPEG', 'PNG', 'WEBP'}
+ALLOWED_IMAGE_CONTENT_TYPES = {'image/jpeg', 'image/png', 'image/webp'}
 
 
 class UserRegisterSerializer(serializers.ModelSerializer):
@@ -85,6 +109,13 @@ class UserProfileUpdateSerializer(serializers.Serializer):
         required=False,
     )
     bio = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    alert_webhook_url = serializers.URLField(max_length=300, required=False, allow_blank=True)
+
+    def validate_alert_webhook_url(self, value):
+        cleaned = (value or '').strip()
+        if cleaned and not cleaned.startswith('https://'):
+            raise serializers.ValidationError("Webhook URL must use HTTPS.")
+        return cleaned
 
     def validate_email(self, value):
         cleaned = value.strip().lower()
@@ -96,6 +127,12 @@ class UserProfileUpdateSerializer(serializers.Serializer):
             raise serializers.ValidationError("This email address is already in use.")
         return cleaned
 
+    def validate_timezone(self, value):
+        cleaned = (value or '').strip()
+        if cleaned not in available_timezones():
+            raise serializers.ValidationError("Unsupported IANA timezone identifier.")
+        return cleaned
+
 
 class TradingAccountSerializer(serializers.ModelSerializer):
     class Meta:
@@ -103,10 +140,152 @@ class TradingAccountSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'account_type', 'firm_or_broker', 'currency',
             'starting_balance', 'daily_loss_limit', 'max_drawdown_limit',
-            'drawdown_mode', 'profit_target', 'is_active',
+            'drawdown_mode', 'profit_target', 'rollover_hour',
+            'consistency_target_pct', 'min_trading_days', 'max_lot_size',
+            'is_active', 'created_at', 'updated_at',
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+
+class MistakeTagSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = MistakeTag
+        fields = ['id', 'name', 'category', 'description', 'severity', 'created_at']
+        read_only_fields = ['id', 'created_at']
+
+
+class TradeExecutionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TradeExecution
+        fields = ['id', 'trade', 'leg_type', 'price', 'lot_size', 'commission', 'executed_at', 'note']
+        read_only_fields = ['id', 'trade']
+
+    def validate_price(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("Execution price must be greater than zero.")
+        return value
+
+
+class TradeImageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TradeImage
+        fields = ['id', 'trade', 'category', 'image', 'caption', 'created_at']
+        read_only_fields = ['id', 'trade', 'created_at']
+
+    def validate_image(self, file):
+        return _validate_image_upload(file)
+
+
+class TradeCommentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TradeComment
+        fields = ['id', 'trade', 'author', 'author_label', 'body', 'created_at']
+        read_only_fields = ['id', 'trade', 'author', 'created_at']
+
+
+class DailyJournalEntrySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = DailyJournalEntry
+        fields = [
+            'id', 'entry_date', 'pre_market_bias', 'key_levels', 'macro_notes',
+            'end_of_day_review', 'mood', 'sleep_hours', 'discipline_score',
             'created_at', 'updated_at',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
+
+
+class ImportBatchSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ImportBatch
+        fields = [
+            'id', 'account', 'source_format', 'filename', 'status',
+            'imported_count', 'duplicate_count', 'error_count', 'errors', 'created_at',
+        ]
+        read_only_fields = fields
+
+
+class ShareLinkSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ShareLink
+        fields = [
+            'id', 'account', 'title', 'token', 'hide_dollar_amounts',
+            'show_r_multiples', 'show_trade_notes', 'expires_at', 'is_active', 'created_at',
+        ]
+        read_only_fields = ['id', 'token', 'created_at']
+
+    def validate_account(self, account):
+        request = self.context.get('request')
+        if account is not None and request and account.user_id != request.user.id:
+            raise serializers.ValidationError("You do not own this trading account.")
+        return account
+
+
+class EconomicEventSerializer(serializers.ModelSerializer):
+    is_global = serializers.SerializerMethodField()
+
+    class Meta:
+        model = EconomicEvent
+        fields = [
+            'id', 'title', 'currency', 'impact', 'event_time',
+            'forecast', 'previous', 'actual', 'buffer_minutes', 'is_global',
+        ]
+        read_only_fields = ['id', 'is_global']
+
+    def get_is_global(self, obj) -> bool:
+        return obj.user_id is None
+
+
+class AlertNotificationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AlertNotification
+        fields = ['id', 'severity', 'title', 'message', 'is_read', 'created_at']
+        read_only_fields = ['id', 'severity', 'title', 'message', 'created_at']
+
+
+class BrokerSyncKeySerializer(serializers.ModelSerializer):
+    account_name = serializers.CharField(source='account.name', read_only=True)
+
+    class Meta:
+        model = BrokerSyncKey
+        fields = ['id', 'account', 'account_name', 'label', 'key_prefix', 'is_active', 'last_used_at', 'created_at']
+        read_only_fields = ['id', 'account_name', 'key_prefix', 'last_used_at', 'created_at']
+
+    def validate_account(self, account):
+        request = self.context.get('request')
+        if account is not None and request and account.user_id != request.user.id:
+            raise serializers.ValidationError("You do not own this trading account.")
+        return account
+
+
+class UserSubscriptionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = UserSubscription
+        fields = ['plan', 'status', 'updated_at']
+        read_only_fields = fields
+
+
+def _validate_image_upload(file):
+    if file is None:
+        return file
+    if getattr(file, 'size', 0) > MAX_SCREENSHOT_BYTES:
+        raise serializers.ValidationError("Screenshot file size must not exceed 5 MB.")
+
+    content_type = getattr(file, 'content_type', None)
+    if content_type and content_type.lower() not in ALLOWED_IMAGE_CONTENT_TYPES:
+        raise serializers.ValidationError("Only PNG, JPEG, or WebP images are permitted.")
+
+    try:
+        pos = file.tell()
+        img = Image.open(file)
+        img.verify()
+        if img.format not in ALLOWED_IMAGE_FORMATS:
+            raise serializers.ValidationError("Unsupported image format. Allowed: JPEG, PNG, WEBP.")
+        file.seek(pos)
+    except serializers.ValidationError:
+        raise
+    except (UnidentifiedImageError, OSError) as exc:
+        raise serializers.ValidationError("Uploaded file is not a valid image.") from exc
+    return file
 
 
 class TradeSerializer(serializers.ModelSerializer):
@@ -116,21 +295,51 @@ class TradeSerializer(serializers.ModelSerializer):
         required=False,
         allow_null=True,
     )
+    account_type = serializers.ChoiceField(
+        choices=TradingAccount.ACCOUNT_TYPE_CHOICES,
+        required=False,
+        default='PROP_FIRM',
+    )
+    account_name = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=100,
+        default='',
+    )
+    executions = TradeExecutionSerializer(many=True, read_only=True)
+    images = TradeImageSerializer(many=True, read_only=True)
+    comments = TradeCommentSerializer(many=True, read_only=True)
 
     class Meta:
         model = Trade
         fields = [
             'id', 'user', 'account_id', 'account_type', 'account_name',
             'market_pair', 'buy_sell', 'entry_price', 'exit_price',
-            'stop_loss', 'take_profit', 'lot_size', 'trading_session',
-            'trade_date', 'reflection', 'strategies', 'commission', 'swap_fees',
+            'stop_loss', 'take_profit', 'lot_size',
+            'contract_size', 'quote_to_account_rate', 'manual_pnl_override', 'allow_trailed_sl',
+            'trading_session', 'trade_date', 'executed_at', 'closed_at',
+            'mae_price', 'mfe_price', 'mae_pips', 'mfe_pips', 'realized_r',
+            'hold_duration_minutes', 'reflection',
+            'strategies', 'mistakes', 'rule_checks', 'adherence_score',
+            'ohlc_data', 'import_batch', 'external_ticket', 'is_sample',
+            'commission', 'swap_fees',
             'pips', 'profit_loss', 'risk_reward', 'risk_amount', 'is_winner', 'outcome',
-            'screenshot', 'created_at', 'updated_at',
+            'screenshot', 'executions', 'images', 'comments',
+            'created_at', 'updated_at',
         ]
         read_only_fields = [
             'pips', 'profit_loss', 'risk_reward', 'risk_amount',
-            'is_winner', 'outcome', 'user', 'created_at', 'updated_at',
+            'mae_pips', 'mfe_pips', 'realized_r', 'hold_duration_minutes', 'adherence_score',
+            'import_batch', 'is_sample', 'is_winner', 'outcome', 'user',
+            'executions', 'images', 'comments', 'created_at', 'updated_at',
         ]
+
+    def to_representation(self, instance):
+        ret = super().to_representation(instance)
+        if getattr(instance, 'account_id', None) and instance.account is not None:
+            ret['account_type'] = instance.account.account_type
+            ret['account_name'] = instance.account.name
+        return ret
 
     def validate_account_id(self, account):
         request = self.context.get('request')
@@ -138,15 +347,98 @@ class TradeSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("You do not own this trading account.")
         return account
 
+    def validate_strategies(self, strategies):
+        request = self.context.get('request')
+        if strategies and request and any(s.user_id != request.user.id for s in strategies):
+            raise serializers.ValidationError("One or more strategies do not belong to your account.")
+        return strategies
+
+    def validate_mistakes(self, mistakes):
+        request = self.context.get('request')
+        if mistakes and request and any(m.user_id != request.user.id for m in mistakes):
+            raise serializers.ValidationError("One or more mistake tags do not belong to your account.")
+        return mistakes
+
+    def validate_screenshot(self, file):
+        return _validate_image_upload(file)
+
     def validate(self, attrs):
+        instance = self.instance
+
         for price_field in ('entry_price', 'exit_price', 'stop_loss', 'take_profit', 'lot_size'):
             if price_field in attrs and attrs[price_field] is not None and attrs[price_field] <= 0:
-                raise serializers.ValidationError({price_field: f"{price_field.replace('_', ' ').title()} must be greater than zero."})
+                raise serializers.ValidationError({
+                    price_field: f"{price_field.replace('_', ' ').title()} must be greater than zero."
+                })
+
+        for positive_opt in ('contract_size', 'quote_to_account_rate'):
+            if positive_opt in attrs and attrs[positive_opt] is not None and attrs[positive_opt] <= 0:
+                raise serializers.ValidationError({
+                    positive_opt: f"{positive_opt.replace('_', ' ').title()} must be greater than zero."
+                })
+
+        buy_sell = attrs.get('buy_sell', instance.buy_sell if instance else None)
+        entry = attrs.get('entry_price', instance.entry_price if instance else None)
+        sl = attrs.get('stop_loss', instance.stop_loss if instance else None)
+        tp = attrs.get('take_profit', instance.take_profit if instance else None)
+        allow_trailed = attrs.get('allow_trailed_sl', instance.allow_trailed_sl if instance else False)
+
+        if buy_sell and entry is not None and sl is not None and tp is not None:
+            if buy_sell == 'BUY':
+                if not allow_trailed and sl >= entry:
+                    raise serializers.ValidationError({
+                        'stop_loss': 'Stop loss must be below entry price for a BUY trade (or enable Trailed SL).'
+                    })
+                if tp <= entry:
+                    raise serializers.ValidationError({
+                        'take_profit': 'Take profit must be above entry price for a BUY trade.'
+                    })
+            elif buy_sell == 'SELL':
+                if not allow_trailed and sl <= entry:
+                    raise serializers.ValidationError({
+                        'stop_loss': 'Stop loss must be above entry price for a SELL trade (or enable Trailed SL).'
+                    })
+                if tp >= entry:
+                    raise serializers.ValidationError({
+                        'take_profit': 'Take profit must be below entry price for a SELL trade.'
+                    })
+
+        market_pair = attrs.get('market_pair', instance.market_pair if instance else '')
+        account = attrs.get('account', instance.account if instance else None)
+        account_currency = account.currency if account is not None else 'USD'
+        quote_rate = attrs.get('quote_to_account_rate', instance.quote_to_account_rate if instance else None)
+        manual_override = attrs.get('manual_pnl_override', instance.manual_pnl_override if instance else None)
+
+        pricing_touched = instance is None or any(
+            k in attrs for k in ('market_pair', 'entry_price', 'exit_price', 'lot_size', 'quote_to_account_rate', 'manual_pnl_override')
+        )
+        if pricing_touched and market_pair and requires_quote_conversion(market_pair, account_currency):
+            if quote_rate is None and manual_override is None:
+                raise serializers.ValidationError({
+                    'quote_to_account_rate': (
+                        f"Cross pair {market_pair} requires quote_to_account_rate or manual_pnl_override "
+                        f"for accurate {account_currency} conversion."
+                    )
+                })
+
         return attrs
 
 
 class StrategySerializer(serializers.ModelSerializer):
     class Meta:
         model = Strategy
-        fields = '__all__'
-        read_only_fields = ['user']
+        fields = [
+            'id', 'user', 'name', 'description', 'category',
+            'market_conditions', 'rules', 'reference_image', 'created_at',
+        ]
+        read_only_fields = ['id', 'user', 'created_at']
+
+    def validate_rules(self, value):
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise serializers.ValidationError("Rules must be a list of checklist strings.")
+        return [str(item).strip() for item in value if str(item).strip()][:30]
+
+    def validate_reference_image(self, file):
+        return _validate_image_upload(file)

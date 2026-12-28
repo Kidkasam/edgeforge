@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, X, SlidersHorizontal, Download } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Plus, X, SlidersHorizontal, Download, Upload } from 'lucide-react';
 import AddTradeModal from '../components/AddTradeModal';
 import DeleteConfirmModal from '../components/DeleteConfirmModal';
+import TradeDetailDrawer from '../components/TradeDetailDrawer';
 import AccountSwitcher from '../components/AccountSwitcher';
-import { useAccount } from '../context/AccountContext';
-import { useToast } from '../context/ToastContext';
+import { useAccount } from '../hooks/useAccount';
+import { useToast } from '../hooks/useToast';
 import {
     useTradesQuery,
     useSaveTradeMutation,
@@ -45,6 +47,7 @@ const Trades = () => {
     const [selectedTradeIds, setSelectedTradeIds] = useState([]);
     const [bulkDeleteModalOpen, setBulkDeleteModalOpen] = useState(false);
     const [expandedNoteTradeId, setExpandedNoteTradeId] = useState(null);
+    const [inspectedTrade, setInspectedTrade] = useState(null);
 
     // 300ms debounce for search queries
     useEffect(() => {
@@ -69,7 +72,7 @@ const Trades = () => {
     const deleteMutation = useDeleteTradeMutation();
     const bulkDeleteMutation = useBulkDeleteTradesMutation();
 
-    const trades = data?.results || [];
+    const trades = useMemo(() => data?.results || [], [data]);
     const totalCount = data?.count ?? trades.length;
     const totalPages = Math.ceil(totalCount / pageSize) || 1;
     const loading = isLoading || isFetching;
@@ -202,6 +205,13 @@ const Trades = () => {
                     <p className="trades-subtitle">Audit, filter, and inspect your analytical trade logs.</p>
                 </div>
                 <div className="trades-header-actions">
+                    <Link
+                        to="/import"
+                        className="btn btn-glass"
+                        style={{ padding: '0.65rem 1.05rem', fontSize: '0.84rem' }}
+                    >
+                        <Upload size={16} /> Import CSV
+                    </Link>
                     <button
                         onClick={handleExportCSV}
                         className="btn btn-secondary"
@@ -267,6 +277,7 @@ const Trades = () => {
                     expandedNoteTradeId={expandedNoteTradeId}
                     onToggleNote={setExpandedNoteTradeId}
                     onViewScreenshot={setSelectedImage}
+                    onInspect={setInspectedTrade}
                     onEdit={(trade) => { setEditData(trade); setIsModalOpen(true); }}
                     onDelete={(trade) => setDeleteModal({ open: true, id: trade.id, name: `${trade.market_pair} ${trade.buy_sell}` })}
                     hasActiveFilters={hasActiveFilters}
@@ -297,6 +308,12 @@ const Trades = () => {
                 onSave={handleSaveTrade}
                 editData={editData}
                 isSaving={saveMutation.isPending}
+            />
+
+            <TradeDetailDrawer
+                trade={inspectedTrade}
+                onClose={() => setInspectedTrade(null)}
+                onUpdated={(updated) => setInspectedTrade(updated)}
             />
 
             <DeleteConfirmModal

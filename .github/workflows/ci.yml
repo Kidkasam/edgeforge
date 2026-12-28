@@ -1,0 +1,92 @@
+name: EdgeForge CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Django Security, Migrations & Test Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements/base.txt
+
+      - name: Generate ephemeral CI Django secret key
+        run: |
+          python -c "import secrets; print('SECRET_KEY=' + secrets.token_urlsafe(50))" >> "$GITHUB_ENV"
+
+      - name: Verify migrations are up to date
+        env:
+          DEBUG: "False"
+          USE_MYSQL: "False"
+          SECURE_SSL_REDIRECT: "True"
+          ALLOWED_HOSTS: "localhost,127.0.0.1"
+          CORS_ALLOWED_ORIGINS: "https://edgeforge-nu.vercel.app"
+          FRONTEND_URL: "https://edgeforge-nu.vercel.app"
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Run Django production deployment check
+        env:
+          DEBUG: "False"
+          USE_MYSQL: "False"
+          SECURE_SSL_REDIRECT: "True"
+          ALLOWED_HOSTS: "localhost,127.0.0.1"
+          CORS_ALLOWED_ORIGINS: "https://edgeforge-nu.vercel.app"
+          FRONTEND_URL: "https://edgeforge-nu.vercel.app"
+        run: python manage.py check --deploy
+
+      - name: Run Django test suite
+        env:
+          DEBUG: "False"
+          USE_MYSQL: "False"
+          SECURE_SSL_REDIRECT: "True"
+          ALLOWED_HOSTS: "localhost,127.0.0.1"
+          CORS_ALLOWED_ORIGINS: "https://edgeforge-nu.vercel.app"
+          FRONTEND_URL: "https://edgeforge-nu.vercel.app"
+        run: python manage.py test --noinput -v 2
+
+  frontend:
+    name: TypeScript, ESLint, Vitest & Vite Build Gate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: ESLint check
+        run: npm run lint
+
+      - name: Run Vitest unit & component tests
+        run: npm run test -- --run
+
+      - name: Build production bundle
+        env:
+          VITE_API_URL: "https://api.example.invalid/api/v1/"
+        run: npm run build

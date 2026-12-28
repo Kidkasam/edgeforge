@@ -7,7 +7,7 @@ import {
 import Logo from '../components/Logo';
 import PasswordStrengthBar from '../components/PasswordStrengthBar';
 import { authService } from '../services/api';
-import { useToast } from '../context/ToastContext';
+import { useToast } from '../hooks/useToast';
 
 export default function ForgotPassword() {
     const [step, setStep] = useState(1); // 1 = email, 2 = OTP + new password

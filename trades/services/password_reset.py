@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import re
 import secrets
 from datetime import timedelta
 from typing import Optional
@@ -11,7 +12,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
-from rest_framework.authtoken.models import Token
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
 from ..models import PasswordResetToken
 from .email import send_password_reset_email
@@ -30,19 +31,24 @@ def _hash_secret(value: str) -> str:
 
 
 def resolve_frontend_base_url(origin_header: Optional[str] = None) -> str:
-    """Resolve safe frontend URL from Origin header (if trusted) or settings.FRONTEND_URL."""
+    """Resolve safe frontend URL from Origin header (only if in trusted CORS allowlist) or settings.FRONTEND_URL."""
     default_url = getattr(settings, 'FRONTEND_URL', 'https://edgeforge-nu.vercel.app').rstrip('/')
     if not origin_header:
         return default_url
 
-    try:
-        parsed = urlparse(origin_header)
-        if parsed.scheme in ('http', 'https') and parsed.netloc:
-            host = parsed.hostname or ''
-            if host in ('localhost', '127.0.0.1') or host.endswith('.vercel.app'):
-                return f"{parsed.scheme}://{parsed.netloc}"
-    except Exception:
-        pass
+    parsed = urlparse(origin_header.strip())
+    if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+        return default_url
+
+    candidate = f"{parsed.scheme}://{parsed.netloc}".rstrip('/')
+    allowed_origins = {o.rstrip('/') for o in getattr(settings, 'CORS_ALLOWED_ORIGINS', [])}
+    if candidate in allowed_origins:
+        return candidate
+
+    for pattern in getattr(settings, 'CORS_ALLOWED_ORIGIN_REGEXES', []):
+        if re.match(pattern, candidate):
+            return candidate
+
     return default_url
 
 
@@ -171,6 +177,7 @@ def confirm_password_reset(
     user.save(update_fields=['password', 'is_active'])
 
     PasswordResetToken.objects.filter(user=user, used=False).update(used=True)
-    # Invalidate existing API tokens across all devices after a password reset
-    Token.objects.filter(user=user).delete()
+    # Invalidate all active JWT refresh tokens across all devices after password reset
+    for outstanding in OutstandingToken.objects.filter(user=user):
+        BlacklistedToken.objects.get_or_create(token=outstanding)
     return user

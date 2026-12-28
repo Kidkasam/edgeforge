@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../hooks/useAuth';
 import { Shield, ArrowRight, User, Lock, Eye, EyeOff, AlertCircle } from 'lucide-react';
 import Logo from '../components/Logo';
 

@@ -5,7 +5,7 @@ import Logo from '../components/Logo';
 import Loader from '../components/Loader';
 import PasswordStrengthBar from '../components/PasswordStrengthBar';
 import { authService } from '../services/api';
-import { useToast } from '../context/ToastContext';
+import { useToast } from '../hooks/useToast';
 
 export default function ResetPassword() {
     const [searchParams] = useSearchParams();

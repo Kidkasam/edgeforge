@@ -1,7 +1,6 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
-
-const ToastContext = createContext();
+import { ToastContext } from './contexts';
 
 let nextToastId = 1;
 
@@ -28,6 +27,15 @@ export function ToastProvider({ children }) {
         error: (msg, duration) => push('error', msg, duration ?? 5500),
         info: (msg, duration) => push('info', msg, duration),
     }), [push]);
+
+    useEffect(() => {
+        const handleForbidden = (event) => {
+            const msg = event?.detail?.message || 'Permission denied for this action.';
+            push('error', msg, 5500);
+        };
+        window.addEventListener('api:forbidden', handleForbidden);
+        return () => window.removeEventListener('api:forbidden', handleForbidden);
+    }, [push]);
 
     return (
         <ToastContext.Provider value={toast}>
@@ -91,15 +99,3 @@ export function ToastProvider({ children }) {
         </ToastContext.Provider>
     );
 }
-
-export const useToast = () => {
-    const ctx = useContext(ToastContext);
-    if (!ctx) {
-        return {
-            success: () => {},
-            error: () => {},
-            info: () => {},
-        };
-    }
-    return ctx;
-};

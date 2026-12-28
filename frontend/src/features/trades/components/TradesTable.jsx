@@ -1,7 +1,7 @@
 import React from 'react';
 import {
     ArrowUpDown, TrendingUp, TrendingDown, Image as ImageIcon,
-    FileText, Edit3, Trash2, CheckCircle2, Plus
+    FileText, Edit3, Trash2, CheckCircle2, Plus, Eye
 } from 'lucide-react';
 import Loader from '../../../components/Loader';
 import { AccountBadge, SessionBadge } from './Badges';
@@ -18,6 +18,7 @@ export default function TradesTable({
     expandedNoteTradeId,
     onToggleNote,
     onViewScreenshot,
+    onInspect,
     onEdit,
     onDelete,
     hasActiveFilters,
@@ -47,11 +48,11 @@ export default function TradesTable({
                         <th>Pair</th>
                         <th>Side</th>
                         <th>Session</th>
-                        <th onClick={() => onToggleOrdering('profit_loss')} className="sortable-th">
+                        <th onClick={() => onToggleOrdering('profit_loss')} className="sortable-th th-numeric">
                             <span>PNL ($)</span> <ArrowUpDown size={13} />
                         </th>
-                        <th>Pips</th>
-                        <th>Risk:Reward</th>
+                        <th className="th-numeric">Pips</th>
+                        <th className="th-numeric">Risk:Reward</th>
                         <th>Status</th>
                         <th>Screenshot</th>
                         <th style={{ textAlign: 'right' }}>Actions</th>
@@ -101,17 +102,17 @@ export default function TradesTable({
                                             <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>—</span>
                                         )}
                                     </td>
-                                    <td className="trades-td font-tabular">
+                                    <td className="trades-td font-tabular td-numeric">
                                         <span className={`trades-pnl-text ${isPos ? 'text-pos' : 'text-neg'}`}>
                                             {isPos ? '+' : ''}${Number(trade.profit_loss || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                         </span>
                                     </td>
-                                    <td className="trades-td font-tabular">
+                                    <td className="trades-td font-tabular td-numeric">
                                         <span style={{ color: 'var(--text-secondary)', fontWeight: '600' }}>
                                             {trade.pips != null ? `${trade.pips > 0 ? `+${trade.pips}` : trade.pips}` : '—'}
                                         </span>
                                     </td>
-                                    <td className="trades-td font-tabular">
+                                    <td className="trades-td font-tabular td-numeric">
                                         <span style={{ color: 'var(--text-secondary)', fontWeight: '600' }}>
                                             {trade.risk_reward ? `${trade.risk_reward}R` : '—'}
                                         </span>
@@ -144,6 +145,16 @@ export default function TradesTable({
                                                     style={{ color: expandedNoteTradeId === trade.id ? 'var(--primary-light)' : 'var(--text-muted)' }}
                                                 >
                                                     <FileText size={15} />
+                                                </button>
+                                            )}
+                                            {onInspect && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onInspect(trade)}
+                                                    className="trades-action-icon-btn"
+                                                    title="Inspect Replay, Fills & Gallery"
+                                                >
+                                                    <Eye size={15} />
                                                 </button>
                                             )}
                                             <button

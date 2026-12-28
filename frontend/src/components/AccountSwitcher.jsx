@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { useAccount, ACCOUNT_TYPES } from '../context/AccountContext';
+import { useAccount } from '../hooks/useAccount';
+import { ACCOUNT_TYPES } from '../constants/accounts';
 import {
     Layers, Shield, FlaskConical, Swords, TrendingUp,
     CheckCircle2, AlertCircle, Info, ChevronDown, X
@@ -25,7 +26,7 @@ export default function AccountSwitcher({ compact = false, className = '' }) {
     const [dismissedBanners, setDismissedBanners] = useState(() => {
         try {
             return JSON.parse(sessionStorage.getItem('dismissed_account_banners') || '{}');
-        } catch (_) {
+        } catch {
             return {};
         }
     });
@@ -35,7 +36,9 @@ export default function AccountSwitcher({ compact = false, className = '' }) {
             const next = { ...prev, [type]: true };
             try {
                 sessionStorage.setItem('dismissed_account_banners', JSON.stringify(next));
-            } catch (_) {}
+            } catch {
+                // Ignore sessionStorage restrictions in private browsing modes.
+            }
             return next;
         });
     };

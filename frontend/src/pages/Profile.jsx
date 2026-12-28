@@ -4,7 +4,7 @@ import {
     CheckCircle2, AlertTriangle, Calendar,
 } from 'lucide-react';
 import Loader from '../components/Loader';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../hooks/useAuth';
 import { useProfileQuery } from '../features/profile/hooks/useProfile';
 import ProfileIdentityTab from '../features/profile/components/ProfileIdentityTab';
 import ProfileAccountsTab from '../features/profile/components/ProfileAccountsTab';

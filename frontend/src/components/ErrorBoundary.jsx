@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw, ShieldCheck, ChevronDown, LogIn } from 'lucide-react';
+import { clearAccessToken } from '../lib/tokenStore';
 
 class ErrorBoundary extends React.Component {
     constructor(props) {
@@ -24,10 +25,7 @@ class ErrorBoundary extends React.Component {
     };
 
     handleRelogin = () => {
-        try {
-            localStorage.removeItem('token');
-            localStorage.removeItem('username');
-        } catch (_) {}
+        clearAccessToken();
         window.location.href = '/login';
     };
 

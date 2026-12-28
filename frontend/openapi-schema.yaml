@@ -1,0 +1,3631 @@
+openapi: 3.0.3
+info:
+  title: EdgeForge API
+  version: 1.0.0
+  description: Institutional Trading Journal, Prop-Firm Risk Engine & Execution Analytics
+    API.
+paths:
+  /api/accounts/:
+    get:
+      operationId: accounts_list
+      description: CRUD API for user trading accounts and per-account prop-firm risk
+        rules.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - accounts
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TradingAccount'
+          description: ''
+    post:
+      operationId: accounts_create
+      description: CRUD API for user trading accounts and per-account prop-firm risk
+        rules.
+      tags:
+      - accounts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TradingAccount'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TradingAccount'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TradingAccount'
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TradingAccount'
+          description: ''
+  /api/accounts-summary/:
+    get:
+      operationId: accounts_summary_retrieve
+      tags:
+      - accounts-summary
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountsSummaryResponse'
+          description: ''
+  /api/accounts/{id}/:
+    get:
+      operationId: accounts_retrieve
+      description: CRUD API for user trading accounts and per-account prop-firm risk
+        rules.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trading account.
+        required: true
+      tags:
+      - accounts
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TradingAccount'
+          description: ''
+    put:
+      operationId: accounts_update
+      description: CRUD API for user trading accounts and per-account prop-firm risk
+        rules.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trading account.
+        required: true
+      tags:
+      - accounts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TradingAccount'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TradingAccount'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TradingAccount'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TradingAccount'
+          description: ''
+    patch:
+      operationId: accounts_partial_update
+      description: CRUD API for user trading accounts and per-account prop-firm risk
+        rules.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trading account.
+        required: true
+      tags:
+      - accounts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedTradingAccount'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedTradingAccount'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedTradingAccount'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TradingAccount'
+          description: ''
+    delete:
+      operationId: accounts_destroy
+      description: CRUD API for user trading accounts and per-account prop-firm risk
+        rules.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trading account.
+        required: true
+      tags:
+      - accounts
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/analytics/calendar/:
+    get:
+      operationId: analytics_calendar_retrieve
+      parameters:
+      - in: query
+        name: account_id
+        schema:
+          type: integer
+      - in: query
+        name: account_name
+        schema:
+          type: string
+      - in: query
+        name: account_type
+        schema:
+          type: string
+      - in: query
+        name: month
+        schema:
+          type: integer
+      - in: query
+        name: year
+        schema:
+          type: integer
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarSummaryResponse'
+          description: ''
+  /api/analytics/equity-curve/:
+    get:
+      operationId: analytics_equity_curve_retrieve
+      parameters:
+      - in: query
+        name: account_id
+        schema:
+          type: integer
+      - in: query
+        name: account_name
+        schema:
+          type: string
+      - in: query
+        name: account_type
+        schema:
+          type: string
+      - in: query
+        name: timeframe
+        schema:
+          type: string
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquityCurveResponse'
+          description: ''
+  /api/analytics/risk-status/:
+    get:
+      operationId: analytics_risk_status_retrieve
+      parameters:
+      - in: query
+        name: account_id
+        schema:
+          type: integer
+      - in: query
+        name: account_name
+        schema:
+          type: string
+      - in: query
+        name: account_type
+        schema:
+          type: string
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiskStatusResponse'
+          description: ''
+  /api/auth/change-password/:
+    post:
+      operationId: auth_change_password_create
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePassword'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ChangePassword'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ChangePassword'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResponse'
+          description: ''
+  /api/auth/forgot-password/:
+    post:
+      operationId: auth_forgot_password_create
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForgotPassword'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ForgotPassword'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ForgotPassword'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+          description: ''
+  /api/auth/login/:
+    post:
+      operationId: auth_login_create
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResponse'
+          description: ''
+  /api/auth/logout/:
+    post:
+      operationId: auth_logout_create
+      tags:
+      - auth
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+          description: ''
+  /api/auth/refresh/:
+    post:
+      operationId: auth_refresh_create
+      description: Issue a new short-lived access token from the HttpOnly refresh
+        cookie and rotate.
+      tags:
+      - auth
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefreshResponse'
+          description: ''
+  /api/auth/register/:
+    post:
+      operationId: auth_register_create
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserRegister'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/UserRegister'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UserRegister'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResponse'
+          description: ''
+  /api/auth/resend-verification/:
+    post:
+      operationId: auth_resend_verification_create
+      tags:
+      - auth
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+          description: ''
+  /api/auth/reset-password/:
+    post:
+      operationId: auth_reset_password_create
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPassword'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ResetPassword'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ResetPassword'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+          description: ''
+  /api/auth/verify-email/{token}/:
+    post:
+      operationId: auth_verify_email_create
+      description: POST-only email verification endpoint with 24-hour expiration check.
+      parameters:
+      - in: path
+        name: token
+        schema:
+          type: string
+        required: true
+      tags:
+      - auth
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+          description: ''
+  /api/auth/verify-reset-code/:
+    post:
+      operationId: auth_verify_reset_code_create
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyResetCode'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/VerifyResetCode'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/VerifyResetCode'
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerifyResetCodeResponse'
+          description: ''
+  /api/dashboard/bootstrap/:
+    get:
+      operationId: dashboard_bootstrap_retrieve
+      description: Single-request bootstrap payload replacing the 5-request dashboard
+        waterfall.
+      parameters:
+      - in: query
+        name: account_id
+        schema:
+          type: integer
+      - in: query
+        name: account_name
+        schema:
+          type: string
+      - in: query
+        name: account_type
+        schema:
+          type: string
+      - in: query
+        name: timeframe
+        schema:
+          type: string
+      tags:
+      - dashboard
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardBootstrapResponse'
+          description: ''
+  /api/overview/:
+    get:
+      operationId: overview_retrieve
+      parameters:
+      - in: query
+        name: account_id
+        schema:
+          type: integer
+      - in: query
+        name: account_name
+        schema:
+          type: string
+      - in: query
+        name: account_type
+        schema:
+          type: string
+      tags:
+      - overview
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OverviewResponse'
+          description: ''
+  /api/statistics/:
+    get:
+      operationId: statistics_retrieve
+      parameters:
+      - in: query
+        name: account_id
+        schema:
+          type: integer
+      - in: query
+        name: account_name
+        schema:
+          type: string
+      - in: query
+        name: account_type
+        schema:
+          type: string
+      tags:
+      - statistics
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsResponse'
+          description: ''
+  /api/strategies/:
+    get:
+      operationId: strategies_list
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - strategies
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedStrategyList'
+          description: ''
+    post:
+      operationId: strategies_create
+      tags:
+      - strategies
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Strategy'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Strategy'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Strategy'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Strategy'
+          description: ''
+  /api/strategies/{id}/:
+    get:
+      operationId: strategies_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this strategy.
+        required: true
+      tags:
+      - strategies
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Strategy'
+          description: ''
+    put:
+      operationId: strategies_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this strategy.
+        required: true
+      tags:
+      - strategies
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Strategy'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Strategy'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Strategy'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Strategy'
+          description: ''
+    patch:
+      operationId: strategies_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this strategy.
+        required: true
+      tags:
+      - strategies
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedStrategy'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedStrategy'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedStrategy'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Strategy'
+          description: ''
+    delete:
+      operationId: strategies_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this strategy.
+        required: true
+      tags:
+      - strategies
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/trades/:
+    get:
+      operationId: trades_list
+      parameters:
+      - in: query
+        name: account_id
+        schema:
+          type: number
+      - in: query
+        name: account_name
+        schema:
+          type: string
+      - in: query
+        name: account_type
+        schema:
+          type: string
+      - in: query
+        name: buy_sell
+        schema:
+          type: string
+          enum:
+          - BUY
+          - SELL
+        description: |-
+          * `BUY` - Buy
+          * `SELL` - Sell
+      - in: query
+        name: date_from
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: date_to
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: market_pair
+        schema:
+          type: string
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - in: query
+        name: outcome
+        schema:
+          type: string
+          enum:
+          - BE
+          - LOSS
+          - WIN
+        description: |-
+          * `WIN` - Win
+          * `LOSS` - Loss
+          * `BE` - Breakeven
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: session
+        schema:
+          type: string
+          enum:
+          - ASIA
+          - LONDON
+          - NY
+        description: |-
+          * `ASIA` - Asian
+          * `LONDON` - London
+          * `NY` - New York
+      - in: query
+        name: strategies
+        schema:
+          type: array
+          items:
+            type: integer
+        explode: true
+        style: form
+      - in: query
+        name: strategy_id
+        schema:
+          type: string
+      - in: query
+        name: trading_session
+        schema:
+          type: string
+          enum:
+          - ASIA
+          - LONDON
+          - NY
+        description: |-
+          * `ASIA` - Asian
+          * `LONDON` - London
+          * `NY` - New York
+      tags:
+      - trades
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTradeList'
+          description: ''
+    post:
+      operationId: trades_create
+      tags:
+      - trades
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Trade'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Trade'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Trade'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trade'
+          description: ''
+  /api/trades/{id}/:
+    get:
+      operationId: trades_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trade.
+        required: true
+      tags:
+      - trades
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trade'
+          description: ''
+    put:
+      operationId: trades_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trade.
+        required: true
+      tags:
+      - trades
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Trade'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Trade'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Trade'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trade'
+          description: ''
+    patch:
+      operationId: trades_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trade.
+        required: true
+      tags:
+      - trades
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedTrade'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedTrade'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedTrade'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trade'
+          description: ''
+    delete:
+      operationId: trades_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trade.
+        required: true
+      tags:
+      - trades
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/trades/bulk-delete/:
+    post:
+      operationId: trades_bulk_delete_create
+      tags:
+      - trades
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkDeleteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BulkDeleteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BulkDeleteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkDeleteResponse'
+          description: ''
+  /api/user/:
+    get:
+      operationId: user_retrieve
+      tags:
+      - user
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+          description: ''
+    put:
+      operationId: user_update
+      tags:
+      - user
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserProfileUpdate'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/UserProfileUpdate'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UserProfileUpdate'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+          description: ''
+    patch:
+      operationId: user_partial_update
+      tags:
+      - user
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedUserProfileUpdate'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedUserProfileUpdate'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedUserProfileUpdate'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+          description: ''
+  /api/user/export/:
+    get:
+      operationId: user_export_retrieve
+      parameters:
+      - in: query
+        name: export_format
+        schema:
+          type: string
+      tags:
+      - user
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/accounts/:
+    get:
+      operationId: v1_accounts_list
+      description: CRUD API for user trading accounts and per-account prop-firm risk
+        rules.
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TradingAccount'
+          description: ''
+    post:
+      operationId: v1_accounts_create
+      description: CRUD API for user trading accounts and per-account prop-firm risk
+        rules.
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TradingAccount'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TradingAccount'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TradingAccount'
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TradingAccount'
+          description: ''
+  /api/v1/accounts-summary/:
+    get:
+      operationId: v1_accounts_summary_retrieve
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountsSummaryResponse'
+          description: ''
+  /api/v1/accounts/{id}/:
+    get:
+      operationId: v1_accounts_retrieve
+      description: CRUD API for user trading accounts and per-account prop-firm risk
+        rules.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trading account.
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TradingAccount'
+          description: ''
+    put:
+      operationId: v1_accounts_update
+      description: CRUD API for user trading accounts and per-account prop-firm risk
+        rules.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trading account.
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TradingAccount'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TradingAccount'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TradingAccount'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TradingAccount'
+          description: ''
+    patch:
+      operationId: v1_accounts_partial_update
+      description: CRUD API for user trading accounts and per-account prop-firm risk
+        rules.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trading account.
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedTradingAccount'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedTradingAccount'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedTradingAccount'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TradingAccount'
+          description: ''
+    delete:
+      operationId: v1_accounts_destroy
+      description: CRUD API for user trading accounts and per-account prop-firm risk
+        rules.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trading account.
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/analytics/calendar/:
+    get:
+      operationId: v1_analytics_calendar_retrieve
+      parameters:
+      - in: query
+        name: account_id
+        schema:
+          type: integer
+      - in: query
+        name: account_name
+        schema:
+          type: string
+      - in: query
+        name: account_type
+        schema:
+          type: string
+      - in: query
+        name: month
+        schema:
+          type: integer
+      - in: query
+        name: year
+        schema:
+          type: integer
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarSummaryResponse'
+          description: ''
+  /api/v1/analytics/equity-curve/:
+    get:
+      operationId: v1_analytics_equity_curve_retrieve
+      parameters:
+      - in: query
+        name: account_id
+        schema:
+          type: integer
+      - in: query
+        name: account_name
+        schema:
+          type: string
+      - in: query
+        name: account_type
+        schema:
+          type: string
+      - in: query
+        name: timeframe
+        schema:
+          type: string
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EquityCurveResponse'
+          description: ''
+  /api/v1/analytics/risk-status/:
+    get:
+      operationId: v1_analytics_risk_status_retrieve
+      parameters:
+      - in: query
+        name: account_id
+        schema:
+          type: integer
+      - in: query
+        name: account_name
+        schema:
+          type: string
+      - in: query
+        name: account_type
+        schema:
+          type: string
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiskStatusResponse'
+          description: ''
+  /api/v1/auth/change-password/:
+    post:
+      operationId: v1_auth_change_password_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePassword'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ChangePassword'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ChangePassword'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResponse'
+          description: ''
+  /api/v1/auth/forgot-password/:
+    post:
+      operationId: v1_auth_forgot_password_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForgotPassword'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ForgotPassword'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ForgotPassword'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+          description: ''
+  /api/v1/auth/login/:
+    post:
+      operationId: v1_auth_login_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResponse'
+          description: ''
+  /api/v1/auth/logout/:
+    post:
+      operationId: v1_auth_logout_create
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+          description: ''
+  /api/v1/auth/refresh/:
+    post:
+      operationId: v1_auth_refresh_create
+      description: Issue a new short-lived access token from the HttpOnly refresh
+        cookie and rotate.
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefreshResponse'
+          description: ''
+  /api/v1/auth/register/:
+    post:
+      operationId: v1_auth_register_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserRegister'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/UserRegister'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UserRegister'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResponse'
+          description: ''
+  /api/v1/auth/resend-verification/:
+    post:
+      operationId: v1_auth_resend_verification_create
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+          description: ''
+  /api/v1/auth/reset-password/:
+    post:
+      operationId: v1_auth_reset_password_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPassword'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ResetPassword'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ResetPassword'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+          description: ''
+  /api/v1/auth/verify-email/{token}/:
+    post:
+      operationId: v1_auth_verify_email_create
+      description: POST-only email verification endpoint with 24-hour expiration check.
+      parameters:
+      - in: path
+        name: token
+        schema:
+          type: string
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+          description: ''
+  /api/v1/auth/verify-reset-code/:
+    post:
+      operationId: v1_auth_verify_reset_code_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyResetCode'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/VerifyResetCode'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/VerifyResetCode'
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerifyResetCodeResponse'
+          description: ''
+  /api/v1/dashboard/bootstrap/:
+    get:
+      operationId: v1_dashboard_bootstrap_retrieve
+      description: Single-request bootstrap payload replacing the 5-request dashboard
+        waterfall.
+      parameters:
+      - in: query
+        name: account_id
+        schema:
+          type: integer
+      - in: query
+        name: account_name
+        schema:
+          type: string
+      - in: query
+        name: account_type
+        schema:
+          type: string
+      - in: query
+        name: timeframe
+        schema:
+          type: string
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardBootstrapResponse'
+          description: ''
+  /api/v1/overview/:
+    get:
+      operationId: v1_overview_retrieve
+      parameters:
+      - in: query
+        name: account_id
+        schema:
+          type: integer
+      - in: query
+        name: account_name
+        schema:
+          type: string
+      - in: query
+        name: account_type
+        schema:
+          type: string
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OverviewResponse'
+          description: ''
+  /api/v1/statistics/:
+    get:
+      operationId: v1_statistics_retrieve
+      parameters:
+      - in: query
+        name: account_id
+        schema:
+          type: integer
+      - in: query
+        name: account_name
+        schema:
+          type: string
+      - in: query
+        name: account_type
+        schema:
+          type: string
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatisticsResponse'
+          description: ''
+  /api/v1/strategies/:
+    get:
+      operationId: v1_strategies_list
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedStrategyList'
+          description: ''
+    post:
+      operationId: v1_strategies_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Strategy'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Strategy'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Strategy'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Strategy'
+          description: ''
+  /api/v1/strategies/{id}/:
+    get:
+      operationId: v1_strategies_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this strategy.
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Strategy'
+          description: ''
+    put:
+      operationId: v1_strategies_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this strategy.
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Strategy'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Strategy'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Strategy'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Strategy'
+          description: ''
+    patch:
+      operationId: v1_strategies_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this strategy.
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedStrategy'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedStrategy'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedStrategy'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Strategy'
+          description: ''
+    delete:
+      operationId: v1_strategies_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this strategy.
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/trades/:
+    get:
+      operationId: v1_trades_list
+      parameters:
+      - in: query
+        name: account_id
+        schema:
+          type: number
+      - in: query
+        name: account_name
+        schema:
+          type: string
+      - in: query
+        name: account_type
+        schema:
+          type: string
+      - in: query
+        name: buy_sell
+        schema:
+          type: string
+          enum:
+          - BUY
+          - SELL
+        description: |-
+          * `BUY` - Buy
+          * `SELL` - Sell
+      - in: query
+        name: date_from
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: date_to
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: market_pair
+        schema:
+          type: string
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - in: query
+        name: outcome
+        schema:
+          type: string
+          enum:
+          - BE
+          - LOSS
+          - WIN
+        description: |-
+          * `WIN` - Win
+          * `LOSS` - Loss
+          * `BE` - Breakeven
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: session
+        schema:
+          type: string
+          enum:
+          - ASIA
+          - LONDON
+          - NY
+        description: |-
+          * `ASIA` - Asian
+          * `LONDON` - London
+          * `NY` - New York
+      - in: query
+        name: strategies
+        schema:
+          type: array
+          items:
+            type: integer
+        explode: true
+        style: form
+      - in: query
+        name: strategy_id
+        schema:
+          type: string
+      - in: query
+        name: trading_session
+        schema:
+          type: string
+          enum:
+          - ASIA
+          - LONDON
+          - NY
+        description: |-
+          * `ASIA` - Asian
+          * `LONDON` - London
+          * `NY` - New York
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTradeList'
+          description: ''
+    post:
+      operationId: v1_trades_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Trade'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Trade'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Trade'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trade'
+          description: ''
+  /api/v1/trades/{id}/:
+    get:
+      operationId: v1_trades_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trade.
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trade'
+          description: ''
+    put:
+      operationId: v1_trades_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trade.
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Trade'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Trade'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Trade'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trade'
+          description: ''
+    patch:
+      operationId: v1_trades_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trade.
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedTrade'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedTrade'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedTrade'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trade'
+          description: ''
+    delete:
+      operationId: v1_trades_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this trade.
+        required: true
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/trades/bulk-delete/:
+    post:
+      operationId: v1_trades_bulk_delete_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkDeleteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BulkDeleteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BulkDeleteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkDeleteResponse'
+          description: ''
+  /api/v1/user/:
+    get:
+      operationId: v1_user_retrieve
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+          description: ''
+    put:
+      operationId: v1_user_update
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserProfileUpdate'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/UserProfileUpdate'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UserProfileUpdate'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+          description: ''
+    patch:
+      operationId: v1_user_partial_update
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedUserProfileUpdate'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedUserProfileUpdate'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedUserProfileUpdate'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+          description: ''
+  /api/v1/user/export/:
+    get:
+      operationId: v1_user_export_retrieve
+      parameters:
+      - in: query
+        name: export_format
+        schema:
+          type: string
+      tags:
+      - v1
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+components:
+  schemas:
+    AccountBucket:
+      type: object
+      properties:
+        account_type:
+          type: string
+        label:
+          type: string
+        trades_count:
+          type: integer
+        wins:
+          type: integer
+        losses:
+          type: integer
+        be:
+          type: integer
+        total_pnl:
+          type: number
+          format: double
+        total_pips:
+          type: number
+          format: double
+        win_rate:
+          type: number
+          format: double
+        profit_factor:
+          type: number
+          format: double
+        avg_win:
+          type: number
+          format: double
+        avg_loss:
+          type: number
+          format: double
+        avg_rr:
+          type: number
+          format: double
+        best_trade:
+          type: number
+          format: double
+        worst_trade:
+          type: number
+          format: double
+        account_names:
+          type: array
+          items:
+            type: string
+        sub_accounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubAccountSummary'
+      required:
+      - account_type
+      - avg_loss
+      - avg_rr
+      - avg_win
+      - be
+      - best_trade
+      - label
+      - losses
+      - profit_factor
+      - total_pips
+      - total_pnl
+      - trades_count
+      - win_rate
+      - wins
+      - worst_trade
+    AccountTypeEnum:
+      enum:
+      - PROP_FIRM
+      - DEMO
+      - CHALLENGE
+      - LIVE
+      type: string
+      description: |-
+        * `PROP_FIRM` - Prop Firm
+        * `DEMO` - Demo Account
+        * `CHALLENGE` - Friend Challenge
+        * `LIVE` - Live Personal
+    AccountsSummaryResponse:
+      type: object
+      properties:
+        individual:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccountBucket'
+        combined:
+          $ref: '#/components/schemas/AccountBucket'
+        summary:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccountBucket'
+      required:
+      - combined
+      - individual
+      - summary
+    AuthSessionResponse:
+      type: object
+      properties:
+        message:
+          type: string
+        access:
+          type: string
+        username:
+          type: string
+      required:
+      - access
+      - username
+    BlankEnum:
+      enum:
+      - ''
+    BulkDeleteRequest:
+      type: object
+      properties:
+        ids:
+          type: array
+          items:
+            type: integer
+      required:
+      - ids
+    BulkDeleteResponse:
+      type: object
+      properties:
+        deleted_count:
+          type: integer
+        message:
+          type: string
+      required:
+      - deleted_count
+      - message
+    BuySellEnum:
+      enum:
+      - BUY
+      - SELL
+      type: string
+      description: |-
+        * `BUY` - Buy
+        * `SELL` - Sell
+    CalendarDaySummary:
+      type: object
+      properties:
+        pnl:
+          type: number
+          format: double
+        pips:
+          type: number
+          format: double
+        wins:
+          type: integer
+        losses:
+          type: integer
+        be:
+          type: integer
+        trades_count:
+          type: integer
+      required:
+      - be
+      - losses
+      - pips
+      - pnl
+      - trades_count
+      - wins
+    CalendarSummaryResponse:
+      type: object
+      properties:
+        year:
+          type: integer
+        month:
+          type: integer
+        grid_start:
+          type: string
+        grid_end:
+          type: string
+        days:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/CalendarDaySummary'
+        trades:
+          type: array
+          items:
+            $ref: '#/components/schemas/Trade'
+      required:
+      - days
+      - grid_end
+      - grid_start
+      - month
+      - trades
+      - year
+    ChangePassword:
+      type: object
+      properties:
+        current_password:
+          type: string
+          writeOnly: true
+        new_password:
+          type: string
+          writeOnly: true
+          minLength: 8
+      required:
+      - current_password
+      - new_password
+    DashboardBootstrapResponse:
+      type: object
+      properties:
+        overview:
+          $ref: '#/components/schemas/OverviewResponse'
+        statistics:
+          $ref: '#/components/schemas/StatisticsResponse'
+        equity_curve:
+          $ref: '#/components/schemas/EquityCurveResponse'
+        accounts_summary:
+          $ref: '#/components/schemas/AccountsSummaryResponse'
+        risk_status:
+          $ref: '#/components/schemas/RiskStatusResponse'
+        recent_trades:
+          type: array
+          items:
+            $ref: '#/components/schemas/Trade'
+      required:
+      - accounts_summary
+      - equity_curve
+      - overview
+      - recent_trades
+      - risk_status
+      - statistics
+    DrawdownModeEnum:
+      enum:
+      - TRAILING
+      - STATIC
+      type: string
+      description: |-
+        * `TRAILING` - Trailing Drawdown
+        * `STATIC` - Static Drawdown
+    EquityCurveResponse:
+      type: object
+      properties:
+        timeframe:
+          type: string
+        monthly:
+          type: array
+          items:
+            $ref: '#/components/schemas/EquityMonthlyPoint'
+        per_trade:
+          type: array
+          items:
+            $ref: '#/components/schemas/EquityPerTradePoint'
+      required:
+      - monthly
+      - per_trade
+      - timeframe
+    EquityMonthlyPoint:
+      type: object
+      properties:
+        month:
+          type: string
+        label:
+          type: string
+        pnl:
+          type: number
+          format: double
+        equity:
+          type: number
+          format: double
+      required:
+      - equity
+      - label
+      - month
+      - pnl
+    EquityPerTradePoint:
+      type: object
+      properties:
+        index:
+          type: integer
+        label:
+          type: string
+        date:
+          type: string
+        pair:
+          type: string
+        buy_sell:
+          type: string
+        session:
+          type: string
+        outcome:
+          type: string
+        pnl:
+          type: number
+          format: double
+        equity:
+          type: number
+          format: double
+      required:
+      - buy_sell
+      - date
+      - equity
+      - index
+      - label
+      - outcome
+      - pair
+      - pnl
+      - session
+    ForgotPassword:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+      required:
+      - email
+    LoginRequest:
+      type: object
+      properties:
+        username:
+          type: string
+        email:
+          oneOf:
+          - type: string
+            format: email
+          - type: string
+            maxLength: 0
+        password:
+          type: string
+          writeOnly: true
+      required:
+      - password
+    MessageResponse:
+      type: object
+      properties:
+        message:
+          type: string
+      required:
+      - message
+    MonthlyPnlItem:
+      type: object
+      properties:
+        month:
+          type: string
+        total_pnl:
+          type: number
+          format: double
+      required:
+      - month
+      - total_pnl
+    OverviewResponse:
+      type: object
+      properties:
+        total_pnl:
+          type: number
+          format: double
+        total_pips:
+          type: number
+          format: double
+        win_rate:
+          type: number
+          format: double
+        win_loss_record:
+          type: string
+        wins:
+          type: integer
+        losses:
+          type: integer
+        be:
+          type: integer
+        avg_win:
+          type: number
+          format: double
+        avg_loss:
+          type: number
+          format: double
+        avg_rr:
+          type: number
+          format: double
+        profit_factor:
+          type: number
+          format: double
+        total_trades:
+          type: integer
+        best_trade:
+          type: number
+          format: double
+        worst_trade:
+          type: number
+          format: double
+        streak:
+          $ref: '#/components/schemas/Streak'
+      required:
+      - avg_loss
+      - avg_rr
+      - avg_win
+      - be
+      - best_trade
+      - losses
+      - profit_factor
+      - streak
+      - total_pips
+      - total_pnl
+      - total_trades
+      - win_loss_record
+      - win_rate
+      - wins
+      - worst_trade
+    PaginatedStrategyList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Strategy'
+    PaginatedTradeList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Trade'
+    PairLeaderboardItem:
+      type: object
+      properties:
+        pair:
+          type: string
+        pnl:
+          type: number
+          format: double
+        trades:
+          type: integer
+        wins:
+          type: integer
+        losses:
+          type: integer
+      required:
+      - losses
+      - pair
+      - pnl
+      - trades
+      - wins
+    PatchedStrategy:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 100
+        description:
+          type: string
+        category:
+          type: string
+          maxLength: 50
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        user:
+          type: integer
+          readOnly: true
+    PatchedTrade:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        user:
+          type: integer
+          readOnly: true
+        account_id:
+          type: integer
+          nullable: true
+        account_type:
+          allOf:
+          - $ref: '#/components/schemas/AccountTypeEnum'
+          default: PROP_FIRM
+        account_name:
+          type: string
+          default: ''
+          maxLength: 100
+        market_pair:
+          type: string
+          maxLength: 15
+        buy_sell:
+          $ref: '#/components/schemas/BuySellEnum'
+        entry_price:
+          type: number
+          format: double
+          maximum: 10000000000
+          minimum: -10000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        exit_price:
+          type: number
+          format: double
+          maximum: 10000000000
+          minimum: -10000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        stop_loss:
+          type: number
+          format: double
+          maximum: 10000000000
+          minimum: -10000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        take_profit:
+          type: number
+          format: double
+          maximum: 10000000000
+          minimum: -10000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        lot_size:
+          type: number
+          format: double
+          maximum: 100000000
+          minimum: 0.01
+          exclusiveMaximum: true
+        contract_size:
+          type: number
+          format: double
+          maximum: 10000000000
+          minimum: -10000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          nullable: true
+        quote_to_account_rate:
+          type: number
+          format: double
+          maximum: 100000000
+          minimum: -100000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          nullable: true
+        manual_pnl_override:
+          type: number
+          format: double
+          maximum: 1000000000000
+          minimum: -1000000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          nullable: true
+        allow_trailed_sl:
+          type: boolean
+        trading_session:
+          oneOf:
+          - $ref: '#/components/schemas/SessionEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        trade_date:
+          type: string
+          format: date
+        executed_at:
+          type: string
+          format: date-time
+        reflection:
+          type: string
+        strategies:
+          type: array
+          items:
+            type: integer
+        commission:
+          type: number
+          format: double
+          maximum: 100000000
+          minimum: -100000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        swap_fees:
+          type: number
+          format: double
+          maximum: 100000000
+          minimum: -100000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        pips:
+          type: number
+          format: double
+          maximum: 10000000000
+          minimum: -10000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          readOnly: true
+        profit_loss:
+          type: number
+          format: double
+          maximum: 1000000000000
+          minimum: -1000000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          readOnly: true
+        risk_reward:
+          type: number
+          format: double
+          maximum: 1000000
+          minimum: -1000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          readOnly: true
+        risk_amount:
+          type: number
+          format: double
+          maximum: 1000000000000
+          minimum: -1000000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          readOnly: true
+        is_winner:
+          type: boolean
+          readOnly: true
+        outcome:
+          type: string
+          readOnly: true
+        screenshot:
+          type: string
+          format: uri
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+    PatchedTradingAccount:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 100
+        account_type:
+          $ref: '#/components/schemas/AccountTypeEnum'
+        firm_or_broker:
+          type: string
+          maxLength: 100
+        currency:
+          type: string
+          maxLength: 10
+        starting_balance:
+          type: number
+          format: double
+          maximum: 1000000000000
+          minimum: -1000000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        daily_loss_limit:
+          type: number
+          format: double
+          maximum: 1000000000000
+          minimum: -1000000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        max_drawdown_limit:
+          type: number
+          format: double
+          maximum: 1000000000000
+          minimum: -1000000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        drawdown_mode:
+          $ref: '#/components/schemas/DrawdownModeEnum'
+        profit_target:
+          type: number
+          format: double
+          maximum: 1000000000000
+          minimum: -1000000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        rollover_hour:
+          type: integer
+          maximum: 23
+          minimum: 0
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+    PatchedUserProfileUpdate:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+          maxLength: 80
+        timezone:
+          type: string
+          maxLength: 64
+        preferred_currency:
+          $ref: '#/components/schemas/PreferredCurrencyEnum'
+        default_session:
+          $ref: '#/components/schemas/SessionEnum'
+        default_risk_pct:
+          type: number
+          format: double
+          maximum: 100.00
+          minimum: 0.01
+        bio:
+          type: string
+          maxLength: 500
+    PreferredCurrencyEnum:
+      enum:
+      - USD
+      - EUR
+      - GBP
+      - JPY
+      type: string
+      description: |-
+        * `USD` - USD
+        * `EUR` - EUR
+        * `GBP` - GBP
+        * `JPY` - JPY
+    RefreshResponse:
+      type: object
+      properties:
+        access:
+          type: string
+        username:
+          type: string
+      required:
+      - access
+      - username
+    ResetPassword:
+      type: object
+      properties:
+        token:
+          type: string
+        email:
+          oneOf:
+          - type: string
+            format: email
+          - type: string
+            maxLength: 0
+        code:
+          type: string
+        new_password:
+          type: string
+          writeOnly: true
+          minLength: 8
+      required:
+      - new_password
+    RiskStatusResponse:
+      type: object
+      properties:
+        account_name:
+          type: string
+        account_type:
+          type: string
+        currency:
+          type: string
+        drawdown_mode:
+          type: string
+        timezone:
+          type: string
+        rollover_hour:
+          type: integer
+        reference_date:
+          type: string
+        starting_balance:
+          type: number
+          format: double
+        daily_loss_limit:
+          type: number
+          format: double
+        max_drawdown_limit:
+          type: number
+          format: double
+        profit_target:
+          type: number
+          format: double
+        today_pnl:
+          type: number
+          format: double
+        today_trades_count:
+          type: integer
+        daily_loss_used:
+          type: number
+          format: double
+        daily_loss_remaining:
+          type: number
+          format: double
+        daily_loss_percent:
+          type: integer
+        max_drawdown:
+          type: number
+          format: double
+        max_drawdown_remaining:
+          type: number
+          format: double
+        max_drawdown_percent:
+          type: integer
+        peak_equity:
+          type: number
+          format: double
+        current_equity:
+          type: number
+          format: double
+        profit_target_progress:
+          type: integer
+        profit_target_remaining:
+          type: number
+          format: double
+        is_daily_limit_breached:
+          type: boolean
+        is_max_drawdown_breached:
+          type: boolean
+        is_warning:
+          type: boolean
+        compliance_status:
+          type: string
+      required:
+      - account_name
+      - account_type
+      - compliance_status
+      - currency
+      - current_equity
+      - daily_loss_limit
+      - daily_loss_percent
+      - daily_loss_remaining
+      - daily_loss_used
+      - drawdown_mode
+      - is_daily_limit_breached
+      - is_max_drawdown_breached
+      - is_warning
+      - max_drawdown
+      - max_drawdown_limit
+      - max_drawdown_percent
+      - max_drawdown_remaining
+      - peak_equity
+      - profit_target
+      - profit_target_progress
+      - profit_target_remaining
+      - reference_date
+      - rollover_hour
+      - starting_balance
+      - timezone
+      - today_pnl
+      - today_trades_count
+    SessionBreakdownItem:
+      type: object
+      properties:
+        session:
+          type: string
+        trades:
+          type: integer
+        total_pnl:
+          type: number
+          format: double
+        win_rate:
+          type: number
+          format: double
+      required:
+      - session
+      - total_pnl
+      - trades
+      - win_rate
+    SessionEnum:
+      enum:
+      - ASIA
+      - LONDON
+      - NY
+      type: string
+      description: |-
+        * `ASIA` - Asian
+        * `LONDON` - London
+        * `NY` - New York
+    StatisticsResponse:
+      type: object
+      properties:
+        session_breakdown:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionBreakdownItem'
+        monthly_pnl:
+          type: array
+          items:
+            $ref: '#/components/schemas/MonthlyPnlItem'
+        pair_leaderboard:
+          type: array
+          items:
+            $ref: '#/components/schemas/PairLeaderboardItem'
+      required:
+      - monthly_pnl
+      - pair_leaderboard
+      - session_breakdown
+    Strategy:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 100
+        description:
+          type: string
+        category:
+          type: string
+          maxLength: 50
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        user:
+          type: integer
+          readOnly: true
+      required:
+      - created_at
+      - id
+      - name
+      - user
+    Streak:
+      type: object
+      properties:
+        type:
+          type: string
+        count:
+          type: integer
+      required:
+      - count
+      - type
+    SubAccountSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+          nullable: true
+        name:
+          type: string
+        account_type:
+          type: string
+        daily_loss_limit:
+          type: number
+          format: double
+        max_drawdown_limit:
+          type: number
+          format: double
+        profit_target:
+          type: number
+          format: double
+        starting_balance:
+          type: number
+          format: double
+        drawdown_mode:
+          type: string
+        trades_count:
+          type: integer
+        wins:
+          type: integer
+        losses:
+          type: integer
+        be:
+          type: integer
+        total_pnl:
+          type: number
+          format: double
+        total_pips:
+          type: number
+          format: double
+        win_rate:
+          type: number
+          format: double
+        profit_factor:
+          type: number
+          format: double
+        avg_win:
+          type: number
+          format: double
+        avg_loss:
+          type: number
+          format: double
+        avg_rr:
+          type: number
+          format: double
+        best_trade:
+          type: number
+          format: double
+        worst_trade:
+          type: number
+          format: double
+      required:
+      - account_type
+      - avg_loss
+      - avg_rr
+      - avg_win
+      - be
+      - best_trade
+      - daily_loss_limit
+      - drawdown_mode
+      - id
+      - losses
+      - max_drawdown_limit
+      - name
+      - profit_factor
+      - profit_target
+      - starting_balance
+      - total_pips
+      - total_pnl
+      - trades_count
+      - win_rate
+      - wins
+      - worst_trade
+    Trade:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        user:
+          type: integer
+          readOnly: true
+        account_id:
+          type: integer
+          nullable: true
+        account_type:
+          allOf:
+          - $ref: '#/components/schemas/AccountTypeEnum'
+          default: PROP_FIRM
+        account_name:
+          type: string
+          default: ''
+          maxLength: 100
+        market_pair:
+          type: string
+          maxLength: 15
+        buy_sell:
+          $ref: '#/components/schemas/BuySellEnum'
+        entry_price:
+          type: number
+          format: double
+          maximum: 10000000000
+          minimum: -10000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        exit_price:
+          type: number
+          format: double
+          maximum: 10000000000
+          minimum: -10000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        stop_loss:
+          type: number
+          format: double
+          maximum: 10000000000
+          minimum: -10000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        take_profit:
+          type: number
+          format: double
+          maximum: 10000000000
+          minimum: -10000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        lot_size:
+          type: number
+          format: double
+          maximum: 100000000
+          minimum: 0.01
+          exclusiveMaximum: true
+        contract_size:
+          type: number
+          format: double
+          maximum: 10000000000
+          minimum: -10000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          nullable: true
+        quote_to_account_rate:
+          type: number
+          format: double
+          maximum: 100000000
+          minimum: -100000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          nullable: true
+        manual_pnl_override:
+          type: number
+          format: double
+          maximum: 1000000000000
+          minimum: -1000000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          nullable: true
+        allow_trailed_sl:
+          type: boolean
+        trading_session:
+          oneOf:
+          - $ref: '#/components/schemas/SessionEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        trade_date:
+          type: string
+          format: date
+        executed_at:
+          type: string
+          format: date-time
+        reflection:
+          type: string
+        strategies:
+          type: array
+          items:
+            type: integer
+        commission:
+          type: number
+          format: double
+          maximum: 100000000
+          minimum: -100000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        swap_fees:
+          type: number
+          format: double
+          maximum: 100000000
+          minimum: -100000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        pips:
+          type: number
+          format: double
+          maximum: 10000000000
+          minimum: -10000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          readOnly: true
+        profit_loss:
+          type: number
+          format: double
+          maximum: 1000000000000
+          minimum: -1000000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          readOnly: true
+        risk_reward:
+          type: number
+          format: double
+          maximum: 1000000
+          minimum: -1000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          readOnly: true
+        risk_amount:
+          type: number
+          format: double
+          maximum: 1000000000000
+          minimum: -1000000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+          readOnly: true
+        is_winner:
+          type: boolean
+          readOnly: true
+        outcome:
+          type: string
+          readOnly: true
+        screenshot:
+          type: string
+          format: uri
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - buy_sell
+      - created_at
+      - entry_price
+      - exit_price
+      - id
+      - is_winner
+      - lot_size
+      - market_pair
+      - outcome
+      - pips
+      - profit_loss
+      - risk_amount
+      - risk_reward
+      - stop_loss
+      - take_profit
+      - trade_date
+      - updated_at
+      - user
+    TradingAccount:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 100
+        account_type:
+          $ref: '#/components/schemas/AccountTypeEnum'
+        firm_or_broker:
+          type: string
+          maxLength: 100
+        currency:
+          type: string
+          maxLength: 10
+        starting_balance:
+          type: number
+          format: double
+          maximum: 1000000000000
+          minimum: -1000000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        daily_loss_limit:
+          type: number
+          format: double
+          maximum: 1000000000000
+          minimum: -1000000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        max_drawdown_limit:
+          type: number
+          format: double
+          maximum: 1000000000000
+          minimum: -1000000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        drawdown_mode:
+          $ref: '#/components/schemas/DrawdownModeEnum'
+        profit_target:
+          type: number
+          format: double
+          maximum: 1000000000000
+          minimum: -1000000000000
+          exclusiveMaximum: true
+          exclusiveMinimum: true
+        rollover_hour:
+          type: integer
+          maximum: 23
+          minimum: 0
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - id
+      - updated_at
+    UserProfileResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        date_joined:
+          type: string
+          format: date-time
+        last_login:
+          type: string
+          format: date-time
+          nullable: true
+        email_verified:
+          type: boolean
+        display_name:
+          type: string
+        timezone:
+          type: string
+        preferred_currency:
+          type: string
+        default_session:
+          type: string
+        default_risk_pct:
+          type: number
+          format: double
+        bio:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
+        stats:
+          $ref: '#/components/schemas/UserProfileStats'
+      required:
+      - bio
+      - date_joined
+      - default_risk_pct
+      - default_session
+      - display_name
+      - email
+      - email_verified
+      - id
+      - last_login
+      - preferred_currency
+      - stats
+      - timezone
+      - updated_at
+      - username
+    UserProfileStats:
+      type: object
+      properties:
+        total_trades:
+          type: integer
+        total_accounts:
+          type: integer
+        total_strategies:
+          type: integer
+        lifetime_pnl:
+          type: number
+          format: double
+        win_rate:
+          type: number
+          format: double
+      required:
+      - lifetime_pnl
+      - total_accounts
+      - total_strategies
+      - total_trades
+      - win_rate
+    UserProfileUpdate:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+          maxLength: 80
+        timezone:
+          type: string
+          maxLength: 64
+        preferred_currency:
+          $ref: '#/components/schemas/PreferredCurrencyEnum'
+        default_session:
+          $ref: '#/components/schemas/SessionEnum'
+        default_risk_pct:
+          type: number
+          format: double
+          maximum: 100.00
+          minimum: 0.01
+        bio:
+          type: string
+          maxLength: 500
+    UserRegister:
+      type: object
+      properties:
+        username:
+          type: string
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+          pattern: ^[\w.@+-]+$
+          maxLength: 150
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          writeOnly: true
+      required:
+      - email
+      - password
+      - username
+    VerifyResetCode:
+      type: object
+      properties:
+        token:
+          type: string
+        email:
+          oneOf:
+          - type: string
+            format: email
+          - type: string
+            maxLength: 0
+        code:
+          type: string
+    VerifyResetCodeResponse:
+      type: object
+      properties:
+        valid:
+          type: boolean
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+      required:
+      - email
+      - username
+      - valid
+  securitySchemes:
+    jwtAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

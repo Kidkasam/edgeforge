@@ -34,5 +34,6 @@ urlpatterns = [
     path('', home_view, name='home'),
     path('api/health/', health_view, name='health-check'),
     path('admin/', admin.site.urls),
+    path('api/v1/', include(('trades.urls', 'trades'), namespace='v1')),
     path('api/', include('trades.urls')),
 ]

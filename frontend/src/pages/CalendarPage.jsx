@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import PropTradingCalendar from '../components/PropTradingCalendar';
 import AccountSwitcher from '../components/AccountSwitcher';
 import Loader from '../components/Loader';
-import { useAccount } from '../context/AccountContext';
+import { useAccount } from '../hooks/useAccount';
 import { useCalendarAnalytics } from '../features/analytics/hooks/useCalendarAnalytics';
 
 export default function CalendarPage({ onOpenAddTrade }) {
