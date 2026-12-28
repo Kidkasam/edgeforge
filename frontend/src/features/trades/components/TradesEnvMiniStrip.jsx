@@ -1,5 +1,6 @@
 import React from 'react';
-import { useAccount, getAccountConfig } from '../../../context/AccountContext';
+import { useAccount } from '../../../hooks/useAccount';
+import { getAccountConfig } from '../../../constants/accounts';
 
 export default function TradesEnvMiniStrip() {
     const {

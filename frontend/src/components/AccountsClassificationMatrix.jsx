@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { useAccount, ACCOUNT_TYPES } from '../context/AccountContext';
+import { useAccount } from '../hooks/useAccount';
+import { ACCOUNT_TYPES, getAccountConfig } from '../constants/accounts';
 import {
     Shield, FlaskConical, Swords, Layers,
     TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight,
     CheckCircle2, Target, Trophy, Scale, LayoutGrid, Table as TableIcon,
     ChevronRight, ArrowRight
 } from 'lucide-react';
-import { motion } from 'framer-motion';
 
 const ICONS = {
     PROP_FIRM: Shield,
@@ -24,7 +24,6 @@ export default function AccountsClassificationMatrix() {
         setSelectedAccountType,
         selectedAccountName,
         setSelectedAccountName,
-        getAccountConfig
     } = useAccount();
 
     const [viewMode, setViewMode] = useState('cards'); // 'cards' | 'table'
@@ -173,7 +172,6 @@ export default function AccountsClassificationMatrix() {
                         const cfg = getAccountConfig(item.account_type);
                         const Icon = ICONS[item.account_type] || Shield;
                         const isPos = Number(item.total_pnl) >= 0;
-                        const hasTrades = item.trades_count > 0;
                         const isFocused = selectedAccountType === item.account_type;
 
                         return (

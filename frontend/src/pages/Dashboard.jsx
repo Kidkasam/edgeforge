@@ -8,7 +8,7 @@ import Loader from '../components/Loader';
 import AccountSwitcher from '../components/AccountSwitcher';
 import AccountsClassificationMatrix from '../components/AccountsClassificationMatrix';
 import PropRiskGuard from '../components/PropRiskGuard';
-import { useAccount } from '../context/AccountContext';
+import { useAccount } from '../hooks/useAccount';
 import { useDashboardAnalytics } from '../features/analytics/hooks/useDashboardAnalytics';
 import KpiGrid from '../features/analytics/components/KpiGrid';
 import EquityCurveCard from '../features/analytics/components/EquityCurveCard';
@@ -29,6 +29,7 @@ export default function Dashboard({ onOpenAddTrade }) {
         overview,
         stats,
         equityData,
+        riskStatus,
         recentTrades,
         isLoading,
         isRefreshing,
@@ -57,27 +58,25 @@ export default function Dashboard({ onOpenAddTrade }) {
     if (isLoading) return <Loader text="Forging Executive Analytics" fullScreen />;
 
     if (error && !overview && !stats) {
+        const isForbidden = error?.response?.status === 403;
         return (
-            <div className="dash-container" style={{ padding: '5rem 1.5rem', textAlign: 'center' }}>
-                <div className="glass-card" style={{ maxWidth: '480px', margin: '0 auto', padding: '2.5rem', borderRadius: 'var(--radius-xl)' }}>
-                    <div
-                        style={{
-                            width: '54px', height: '54px', borderRadius: '16px',
-                            background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.3)',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            margin: '0 auto 1.5rem', color: 'var(--warning)',
-                        }}
-                    >
+            <div className="dash-container dash-error-wrap">
+                <div className="glass-card dash-error-card">
+                    <div className="dash-error-icon">
                         <AlertTriangle size={26} />
                     </div>
-                    <h3 style={{ fontSize: '1.25rem', fontWeight: '800', marginBottom: '0.65rem' }}>Cloud Server Waking Up</h3>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', lineHeight: '1.6', marginBottom: '2rem' }}>
-                        The Render backend service was inactive and is currently booting up. Click below to reconnect.
+                    <h3 className="dash-error-title">
+                        {isForbidden ? 'Access Restricted' : 'Analytics Sync Unavailable'}
+                    </h3>
+                    <p className="dash-error-text">
+                        {isForbidden
+                            ? (error?.response?.data?.detail || 'You do not have permission to view analytics for this account scope.')
+                            : 'Unable to synchronize performance analytics with the API server right now. Check your connection and retry.'}
                     </p>
                     <button
+                        type="button"
                         onClick={() => refetchAll()}
-                        className="btn btn-primary"
-                        style={{ width: '100%', justifyContent: 'center', padding: '0.8rem' }}
+                        className="btn btn-primary dash-error-btn"
                     >
                         <RefreshCw size={15} /> Reconnect Ledger Node
                     </button>
@@ -124,7 +123,7 @@ export default function Dashboard({ onOpenAddTrade }) {
 
             <KpiGrid overview={overview} winLossCounts={winLossCounts} streakInfo={streakInfo} />
 
-            <PropRiskGuard accountName={activeAccountLabel} />
+            <PropRiskGuard accountName={activeAccountLabel} riskOverride={riskStatus} />
 
             <div className="dash-main-charts-row">
                 <EquityCurveCard

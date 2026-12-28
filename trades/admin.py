@@ -4,7 +4,30 @@ from django.contrib.auth.models import User
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from django.db.models import Count, Sum, Max
-from .models import Trade, Strategy, EmailVerification, TradingAccount, PasswordResetToken, UserProfile
+from .models import (
+    AlertNotification,
+    BacktestCandle,
+    BacktestDataset,
+    BacktestOrder,
+    BacktestSession,
+    BacktestTrade,
+    BrokerSyncKey,
+    DailyJournalEntry,
+    EconomicEvent,
+    EmailVerification,
+    ImportBatch,
+    MistakeTag,
+    PasswordResetToken,
+    ShareLink,
+    Strategy,
+    Trade,
+    TradeComment,
+    TradeExecution,
+    TradeImage,
+    TradingAccount,
+    UserProfile,
+    UserSubscription,
+)
 
 admin.site.site_header = "EdgeForge Performance Engine"
 admin.site.site_title = "EdgeForge Institutional Admin"
@@ -201,6 +224,7 @@ class TradeAdmin(admin.ModelAdmin):
     list_display = (
         'id',
         'user',
+        'account',
         'market_pair',
         'colored_buy_sell',
         'entry_price',
@@ -224,6 +248,7 @@ class TradeAdmin(admin.ModelAdmin):
         'user__username',
         'user__email',
         'market_pair',
+        'account__name',
         'reflection',
     )
     date_hierarchy = 'trade_date'
@@ -306,14 +331,14 @@ class StrategyAdmin(admin.ModelAdmin):
 
 @admin.register(EmailVerification)
 class EmailVerificationAdmin(admin.ModelAdmin):
-    list_display = ('user', 'verified', 'token', 'created_at')
+    list_display = ('user', 'verified', 'token', 'expires_at', 'created_at')
     list_filter = ('verified',)
     search_fields = ('user__username', 'user__email', 'token')
 
 
 @admin.register(TradingAccount)
 class TradingAccountAdmin(admin.ModelAdmin):
-    list_display = ('name', 'user', 'account_type', 'starting_balance', 'daily_loss_limit', 'max_drawdown_limit', 'drawdown_mode', 'profit_target', 'is_active')
+    list_display = ('name', 'user', 'account_type', 'starting_balance', 'daily_loss_limit', 'max_drawdown_limit', 'drawdown_mode', 'profit_target', 'rollover_hour', 'is_active')
     list_filter = ('account_type', 'drawdown_mode', 'is_active')
     search_fields = ('name', 'user__username', 'firm_or_broker')
 
@@ -330,3 +355,103 @@ class PasswordResetTokenAdmin(admin.ModelAdmin):
 class UserProfileAdmin(admin.ModelAdmin):
     list_display = ('user', 'display_name', 'timezone', 'preferred_currency', 'default_session', 'default_risk_pct', 'updated_at')
     search_fields = ('user__username', 'user__email', 'display_name')
+
+
+@admin.register(MistakeTag)
+class MistakeTagAdmin(admin.ModelAdmin):
+    list_display = ('name', 'user', 'category', 'severity', 'created_at')
+    list_filter = ('severity', 'category')
+    search_fields = ('name', 'user__username')
+
+
+@admin.register(ImportBatch)
+class ImportBatchAdmin(admin.ModelAdmin):
+    list_display = ('id', 'user', 'source_format', 'status', 'imported_count', 'duplicate_count', 'error_count', 'created_at')
+    list_filter = ('source_format', 'status')
+
+
+@admin.register(TradeExecution)
+class TradeExecutionAdmin(admin.ModelAdmin):
+    list_display = ('trade', 'leg_type', 'price', 'lot_size', 'commission', 'executed_at')
+    list_filter = ('leg_type',)
+
+
+@admin.register(TradeImage)
+class TradeImageAdmin(admin.ModelAdmin):
+    list_display = ('trade', 'category', 'caption', 'created_at')
+    list_filter = ('category',)
+
+
+@admin.register(TradeComment)
+class TradeCommentAdmin(admin.ModelAdmin):
+    list_display = ('trade', 'author', 'author_label', 'created_at')
+
+
+@admin.register(DailyJournalEntry)
+class DailyJournalEntryAdmin(admin.ModelAdmin):
+    list_display = ('user', 'entry_date', 'mood', 'discipline_score', 'sleep_hours', 'updated_at')
+    list_filter = ('mood',)
+    search_fields = ('user__username',)
+
+
+@admin.register(ShareLink)
+class ShareLinkAdmin(admin.ModelAdmin):
+    list_display = ('title', 'user', 'hide_dollar_amounts', 'show_r_multiples', 'is_active', 'expires_at')
+    list_filter = ('is_active', 'hide_dollar_amounts')
+
+
+@admin.register(EconomicEvent)
+class EconomicEventAdmin(admin.ModelAdmin):
+    list_display = ('title', 'currency', 'impact', 'event_time', 'buffer_minutes', 'user')
+    list_filter = ('impact', 'currency')
+    search_fields = ('title',)
+
+
+@admin.register(AlertNotification)
+class AlertNotificationAdmin(admin.ModelAdmin):
+    list_display = ('user', 'severity', 'title', 'is_read', 'created_at')
+    list_filter = ('severity', 'is_read')
+
+
+@admin.register(BrokerSyncKey)
+class BrokerSyncKeyAdmin(admin.ModelAdmin):
+    list_display = ('label', 'user', 'account', 'key_prefix', 'is_active', 'last_used_at')
+    list_filter = ('is_active',)
+    readonly_fields = ('key_hash', 'key_prefix')
+
+
+@admin.register(UserSubscription)
+class UserSubscriptionAdmin(admin.ModelAdmin):
+    list_display = ('user', 'plan', 'status', 'updated_at')
+    list_filter = ('plan', 'status')
+
+
+@admin.register(BacktestDataset)
+class BacktestDatasetAdmin(admin.ModelAdmin):
+    list_display = ('symbol', 'timeframe', 'provider', 'user', 'candles_count', 'created_at')
+    list_filter = ('provider', 'timeframe')
+    search_fields = ('symbol', 'user__username')
+
+
+@admin.register(BacktestCandle)
+class BacktestCandleAdmin(admin.ModelAdmin):
+    list_display = ('dataset', 'time', 'open', 'high', 'low', 'close', 'volume')
+
+
+@admin.register(BacktestSession)
+class BacktestSessionAdmin(admin.ModelAdmin):
+    list_display = ('name', 'symbol', 'base_timeframe', 'user', 'starting_balance', 'current_balance', 'cursor_index', 'updated_at')
+    list_filter = ('base_timeframe',)
+    search_fields = ('name', 'symbol', 'user__username')
+
+
+@admin.register(BacktestOrder)
+class BacktestOrderAdmin(admin.ModelAdmin):
+    list_display = ('session', 'side', 'order_type', 'status', 'lot_size', 'entry_price', 'realized_pnl', 'close_reason')
+    list_filter = ('status', 'side', 'order_type')
+
+
+@admin.register(BacktestTrade)
+class BacktestTradeAdmin(admin.ModelAdmin):
+    list_display = ('session', 'symbol', 'side', 'lot_size', 'entry_price', 'exit_price', 'profit_loss', 'outcome', 'close_reason')
+    list_filter = ('outcome', 'side', 'close_reason')

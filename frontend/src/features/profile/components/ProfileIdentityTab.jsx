@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { User, Mail, Globe, DollarSign, Clock, Percent, Save, CheckCircle2, AlertTriangle, Send } from 'lucide-react';
 import { useUpdateProfileMutation, useResendVerificationMutation } from '../hooks/useProfile';
-import { useToast } from '../../../context/ToastContext';
+import { useToast } from '../../../hooks/useToast';
 
 const TIMEZONES = [
     'UTC',
@@ -16,33 +16,24 @@ const TIMEZONES = [
 ];
 
 export default function ProfileIdentityTab({ profile }) {
+    if (!profile) return null;
+    return <ProfileIdentityForm key={`${profile.id}-${profile.updated_at || ''}`} profile={profile} />;
+}
+
+function ProfileIdentityForm({ profile }) {
     const updateMutation = useUpdateProfileMutation();
     const resendMutation = useResendVerificationMutation();
     const toast = useToast();
 
-    const [form, setForm] = useState({
-        display_name: '',
-        email: '',
-        timezone: 'UTC',
-        preferred_currency: 'USD',
-        default_session: 'NY',
-        default_risk_pct: '1.00',
-        bio: '',
-    });
-
-    useEffect(() => {
-        if (profile) {
-            setForm({
-                display_name: profile.display_name || '',
-                email: profile.email || '',
-                timezone: profile.timezone || 'UTC',
-                preferred_currency: profile.preferred_currency || 'USD',
-                default_session: profile.default_session || 'NY',
-                default_risk_pct: String(profile.default_risk_pct ?? '1.00'),
-                bio: profile.bio || '',
-            });
-        }
-    }, [profile]);
+    const [form, setForm] = useState(() => ({
+        display_name: profile.display_name || '',
+        email: profile.email || '',
+        timezone: profile.timezone || 'UTC',
+        preferred_currency: profile.preferred_currency || 'USD',
+        default_session: profile.default_session || 'NY',
+        default_risk_pct: String(profile.default_risk_pct ?? '1.00'),
+        bio: profile.bio || '',
+    }));
 
     const handleSubmit = async (e) => {
         e.preventDefault();

@@ -3,7 +3,7 @@ import { Shield, Plus, SlidersHorizontal } from 'lucide-react';
 import { useAccountsList, useCreateAccount } from '../../accounts/hooks/useAccounts';
 import AccountRuleModal from '../../accounts/components/AccountRuleModal';
 import { AccountBadge } from '../../trades/components/Badges';
-import { useToast } from '../../../context/ToastContext';
+import { useToast } from '../../../hooks/useToast';
 
 export default function ProfileAccountsTab() {
     const { data: accounts = [], isLoading } = useAccountsList();

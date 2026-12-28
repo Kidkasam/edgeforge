@@ -4,6 +4,7 @@ from .api.accounts import TradingAccountViewSet
 from .api.analytics import (
     AccountsSummaryView,
     CalendarSummaryView,
+    DashboardBootstrapView,
     EquityCurveView,
     OverviewView,
     RiskStatusView,
@@ -11,10 +12,10 @@ from .api.analytics import (
 )
 from .api.auth import (
     ChangePasswordAPIView,
-    CsrfExemptSessionAuthentication,
     ForgotPasswordAPIView,
     LoginAPIView,
     LogoutAPIView,
+    RefreshTokenAPIView,
     RegisterAPIView,
     ResendVerificationAPIView,
     ResetPasswordAPIView,
@@ -26,11 +27,11 @@ from .api.auth import (
 from .api.trades import CustomPagination, StrategyViewSet, TradeViewSet
 
 __all__ = [
-    'CsrfExemptSessionAuthentication',
     'CustomPagination',
     'TradeViewSet',
     'StrategyViewSet',
     'TradingAccountViewSet',
+    'DashboardBootstrapView',
     'OverviewView',
     'StatisticsView',
     'AccountsSummaryView',
@@ -39,6 +40,7 @@ __all__ = [
     'RiskStatusView',
     'RegisterAPIView',
     'LoginAPIView',
+    'RefreshTokenAPIView',
     'LogoutAPIView',
     'ForgotPasswordAPIView',
     'VerifyResetCodeAPIView',

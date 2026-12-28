@@ -1,13 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { Shield, AlertTriangle, CheckCircle2, SlidersHorizontal } from 'lucide-react';
-import { useAccount } from '../context/AccountContext';
+import { useAccount } from '../hooks/useAccount';
 import { usePropRisk } from '../features/prop-risk/hooks/usePropRisk';
 import { useAccountsList } from '../features/accounts/hooks/useAccounts';
 import AccountRuleModal from '../features/accounts/components/AccountRuleModal';
 
-export default function PropRiskGuard({ accountName = '' }) {
+/** @param {{ accountName?: string; riskOverride?: import('../schemas/api').RiskStatusData | null }} props */
+export default function PropRiskGuard({ accountName = '', riskOverride = null }) {
     const { accountParams, selectedAccountType, selectedAccountName } = useAccount();
-    const { data: risk } = usePropRisk(accountParams);
+    const { data: queriedRisk } = usePropRisk(accountParams, !riskOverride);
+    const risk = riskOverride || queriedRisk;
     const { data: accounts = [] } = useAccountsList();
     const [isRuleModalOpen, setIsRuleModalOpen] = useState(false);
 
@@ -114,7 +116,7 @@ export default function PropRiskGuard({ accountName = '' }) {
                                 </span>
                             </div>
                             <p style={{ fontSize: '0.74rem', color: 'var(--text-muted)', margin: 0 }}>
-                                Server-verified compliance for Daily Loss, {metrics.drawdown_mode === 'STATIC' ? 'Static' : 'Trailing'} Drawdown & Target Progression
+                                Server-verified compliance for Daily Loss ({metrics.timezone || 'America/New_York'}, {String(metrics.rollover_hour ?? 17).padStart(2, '0')}:00 rollover), {metrics.drawdown_mode === 'STATIC' ? 'Static' : 'Trailing'} Drawdown & Target Progression
                             </p>
                         </div>
                     </div>
@@ -338,6 +340,36 @@ export default function PropRiskGuard({ accountName = '' }) {
                         </span>
                     </div>
                 </div>
+
+                {(Number(metrics.consistency_target_pct || 0) > 0 || Number(metrics.min_trading_days || 0) > 0 || metrics.max_lot_size != null) && (
+                    <div
+                        style={{
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            gap: '0.75rem',
+                            paddingTop: '0.6rem',
+                            borderTop: '1px solid var(--border-color)',
+                            fontSize: '0.74rem',
+                            color: 'var(--text-secondary)',
+                        }}
+                    >
+                        {Number(metrics.consistency_target_pct || 0) > 0 && (
+                            <span className="font-tabular" style={{ color: metrics.is_consistency_breached ? 'var(--warning)' : 'var(--text-secondary)', fontWeight: 700 }}>
+                                Consistency: best day {Number(metrics.best_day_pct_of_profit || 0).toFixed(1)}% / max {Number(metrics.consistency_target_pct || 0).toFixed(0)}%
+                            </span>
+                        )}
+                        {Number(metrics.min_trading_days || 0) > 0 && (
+                            <span className="font-tabular" style={{ color: metrics.min_trading_days_met ? 'var(--success)' : 'var(--text-secondary)', fontWeight: 700 }}>
+                                Trading Days: {metrics.trading_days_count || 0} / {metrics.min_trading_days}
+                            </span>
+                        )}
+                        {metrics.max_lot_size != null && (
+                            <span className="font-tabular" style={{ color: metrics.is_lot_limit_breached ? 'var(--danger)' : 'var(--text-secondary)', fontWeight: 700 }}>
+                                Max Lot: {Number(metrics.max_lot_used || 0).toFixed(2)} / {Number(metrics.max_lot_size).toFixed(2)}
+                            </span>
+                        )}
+                    </div>
+                )}
             </div>
 
             <AccountRuleModal

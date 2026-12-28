@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { authService } from '../services/api';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../hooks/useAuth';
 import { ArrowRight, User, Mail, Lock, Eye, EyeOff, AlertCircle, Shield } from 'lucide-react';
 import Logo from '../components/Logo';
 import PasswordStrengthBar from '../components/PasswordStrengthBar';

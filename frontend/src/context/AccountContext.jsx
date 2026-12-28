@@ -1,54 +1,131 @@
-import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { tradeService } from '../services/api';
 import { queryKeys, queryClient } from '../lib/queryClient';
-import { useAuth } from './AuthContext';
+import { useAuth } from '../hooks/useAuth';
+import { AccountContext } from './contexts';
+import { ACCOUNT_TYPES, getAccountConfig } from '../constants/accounts';
 
-const AccountContext = createContext();
+function scopedKey(base, username) {
+    return username ? `${base}:${username}` : base;
+}
 
-export const ACCOUNT_TYPES = [
-    { key: 'ALL', label: 'All Accounts', code: 'ALL', color: '#818cf8', icon: 'layers' },
-    { key: 'PROP_FIRM', label: 'Prop Firm', code: 'PROP_FIRM', color: '#a855f7', icon: 'shield', badge: 'Prop Evaluation / Funded' },
-    { key: 'DEMO', label: 'Demo Test', code: 'DEMO', color: '#06b6d4', icon: 'flask', badge: 'Forward-Test / Paper' },
-    { key: 'CHALLENGE', label: 'Friend Challenge', code: 'CHALLENGE', color: '#f59e0b', icon: 'swords', badge: 'Competitions & Challenges' },
-    { key: 'LIVE', label: 'Live Personal', code: 'LIVE', color: '#10b981', icon: 'trending', badge: 'Personal Capital' },
-];
+function readStoredSelection(base, username) {
+    if (!username) return 'ALL';
+    try {
+        return localStorage.getItem(scopedKey(base, username)) || 'ALL';
+    } catch {
+        return 'ALL';
+    }
+}
 
-export const getAccountConfig = (type) => {
-    return ACCOUNT_TYPES.find((a) => a.key === type) || {
-        key: type || 'PROP_FIRM',
-        label: type || 'Prop Firm',
-        code: type || 'PROP_FIRM',
-        color: '#a855f7',
-        icon: 'shield',
-        badge: 'Account',
-    };
-};
+function extractAvailableAccountNames(accountsSummary, filterType) {
+    const names = new Set();
+    if (!Array.isArray(accountsSummary)) return names;
+    accountsSummary.forEach((bucket) => {
+        if (!bucket) return;
+        if (filterType && filterType !== 'ALL' && bucket.account_type !== filterType) {
+            return;
+        }
+        if (Array.isArray(bucket.account_names)) {
+            bucket.account_names.forEach((n) => {
+                if (typeof n === 'string' && n.trim()) names.add(n.trim().toLowerCase());
+            });
+        }
+        if (Array.isArray(bucket.sub_accounts)) {
+            bucket.sub_accounts.forEach((sub) => {
+                const subName = typeof sub === 'string' ? sub : sub?.name;
+                if (typeof subName === 'string' && subName.trim()) names.add(subName.trim().toLowerCase());
+            });
+        }
+    });
+    return names;
+}
 
 export const AccountProvider = ({ children }) => {
-    const { isAuthenticated } = useAuth();
+    const { isAuthenticated, username } = useAuth();
 
-    const [selectedAccountType, setSelectedAccountTypeState] = useState(() => {
-        return localStorage.getItem('edgeforge_selected_account_type') || 'ALL';
-    });
+    const [selectionState, setSelectionState] = useState(() => ({
+        user: username || '',
+        type: readStoredSelection('edgeforge_selected_account_type', username),
+        name: readStoredSelection('edgeforge_selected_account_name', username),
+    }));
 
-    const [selectedAccountName, setSelectedAccountNameState] = useState(() => {
-        return localStorage.getItem('edgeforge_selected_account_name') || 'ALL';
-    });
+    const activeUser = username || '';
+
+    const rawAccountType = selectionState.user === activeUser
+        ? selectionState.type
+        : readStoredSelection('edgeforge_selected_account_type', activeUser);
+
+    const rawAccountName = selectionState.user === activeUser
+        ? selectionState.name
+        : readStoredSelection('edgeforge_selected_account_name', activeUser);
+
+    useEffect(() => {
+        const handleReset = () => {
+            setSelectionState({ user: activeUser, type: 'ALL', name: 'ALL' });
+        };
+        window.addEventListener('account:reset', handleReset);
+        window.addEventListener('auth:expired', handleReset);
+        return () => {
+            window.removeEventListener('account:reset', handleReset);
+            window.removeEventListener('auth:expired', handleReset);
+        };
+    }, [activeUser]);
 
     const setSelectedAccountType = useCallback((type) => {
-        setSelectedAccountTypeState(type);
-        localStorage.setItem('edgeforge_selected_account_type', type);
-    }, []);
+        const nextType = type || 'ALL';
+        setSelectionState((prev) => ({
+            user: activeUser,
+            type: nextType,
+            name: prev.user === activeUser ? prev.name : 'ALL',
+        }));
+        if (activeUser) {
+            try {
+                localStorage.setItem(scopedKey('edgeforge_selected_account_type', activeUser), nextType);
+            } catch {
+                // Ignore storage write errors cleanly.
+            }
+        }
+    }, [activeUser]);
 
     const setSelectedAccountName = useCallback((name) => {
-        setSelectedAccountNameState(name);
-        localStorage.setItem('edgeforge_selected_account_name', name);
-    }, []);
+        const nextName = name || 'ALL';
+        setSelectionState((prev) => ({
+            user: activeUser,
+            type: prev.user === activeUser ? prev.type : readStoredSelection('edgeforge_selected_account_type', activeUser),
+            name: nextName,
+        }));
+        if (activeUser) {
+            try {
+                localStorage.setItem(scopedKey('edgeforge_selected_account_name', activeUser), nextName);
+            } catch {
+                // Ignore storage write errors cleanly.
+            }
+        }
+    }, [activeUser]);
 
     const { data, isFetching, refetch } = useQuery({
         queryKey: queryKeys.accountsSummary(),
-        queryFn: tradeService.getAccountsSummary,
+        queryFn: async () => {
+            const payload = await tradeService.getAccountsSummary();
+            const buckets = Array.isArray(payload) ? payload : (payload?.individual || []);
+            const currentStoredName = readStoredSelection('edgeforge_selected_account_name', activeUser);
+            const currentStoredType = readStoredSelection('edgeforge_selected_account_type', activeUser);
+            if (currentStoredName && currentStoredName !== 'ALL') {
+                const validNames = extractAvailableAccountNames(buckets, currentStoredType);
+                if (!validNames.has(currentStoredName.trim().toLowerCase())) {
+                    try {
+                        if (activeUser) {
+                            localStorage.setItem(scopedKey('edgeforge_selected_account_name', activeUser), 'ALL');
+                        }
+                    } catch {
+                        // Ignore storage errors cleanly.
+                    }
+                }
+            }
+            return payload;
+        },
         enabled: isAuthenticated,
     });
 
@@ -58,6 +135,18 @@ export const AccountProvider = ({ children }) => {
     }, [data]);
 
     const combinedSummary = data?.combined || null;
+
+    const selectedAccountType = useMemo(() => {
+        const validType = ACCOUNT_TYPES.some((t) => t.key === rawAccountType);
+        return validType ? rawAccountType : 'ALL';
+    }, [rawAccountType]);
+
+    const selectedAccountName = useMemo(() => {
+        if (!rawAccountName || rawAccountName === 'ALL') return 'ALL';
+        if (!data) return 'ALL';
+        const available = extractAvailableAccountNames(accountsSummary, selectedAccountType);
+        return available.has(rawAccountName.trim().toLowerCase()) ? rawAccountName : 'ALL';
+    }, [rawAccountName, data, accountsSummary, selectedAccountType]);
 
     const accountParams = useMemo(() => {
         const params = {};
@@ -94,12 +183,4 @@ export const AccountProvider = ({ children }) => {
             {children}
         </AccountContext.Provider>
     );
-};
-
-export const useAccount = () => {
-    const context = useContext(AccountContext);
-    if (!context) {
-        throw new Error('useAccount must be used within an AccountProvider');
-    }
-    return context;
 };

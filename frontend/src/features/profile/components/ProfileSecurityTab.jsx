@@ -2,8 +2,8 @@ import React, { useState } from 'react';
 import { Lock, KeyRound, Eye, EyeOff, LogOut } from 'lucide-react';
 import PasswordStrengthBar from '../../../components/PasswordStrengthBar';
 import { useChangePasswordMutation } from '../hooks/useProfile';
-import { useAuth } from '../../../context/AuthContext';
-import { useToast } from '../../../context/ToastContext';
+import { useAuth } from '../../../hooks/useAuth';
+import { useToast } from '../../../hooks/useToast';
 
 export default function ProfileSecurityTab() {
     const changePasswordMutation = useChangePasswordMutation();

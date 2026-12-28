@@ -1,7 +1,9 @@
 import React from 'react';
-import { X, Trash2, AlertTriangle } from 'lucide-react';
+import { Trash2, AlertTriangle } from 'lucide-react';
+import { useAccessibleDialog } from '../hooks/useAccessibleDialog';
 
 const DeleteConfirmModal = ({ isOpen, onClose, onConfirm, tradeName, isDeleting, title, description }) => {
+    const dialogRef = useAccessibleDialog({ isOpen, onClose });
     if (!isOpen) return null;
 
     return (
@@ -10,7 +12,14 @@ const DeleteConfirmModal = ({ isOpen, onClose, onConfirm, tradeName, isDeleting,
             background: 'rgba(0,0,0,0.85)', display: 'flex', justifyContent: 'center',
             alignItems: 'center', zIndex: 8000, backdropFilter: 'blur(16px)'
         }} onClick={onClose}>
-            <div className="glass-card" style={{
+            <div
+                ref={dialogRef}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="delete-confirm-modal-title"
+                tabIndex={-1}
+                className="glass-card"
+                style={{
                 width: '90%',
                 maxWidth: '420px',
                 padding: '2.25rem',
@@ -34,7 +43,7 @@ const DeleteConfirmModal = ({ isOpen, onClose, onConfirm, tradeName, isDeleting,
                     }}>
                         <AlertTriangle size={28} />
                     </div>
-                    <h2 style={{ fontSize: '1.4rem', fontWeight: '800', marginBottom: '0.5rem', letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>
+                    <h2 id="delete-confirm-modal-title" style={{ fontSize: '1.4rem', fontWeight: '800', marginBottom: '0.5rem', letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>
                         {title || 'Erase Ledger Record?'}
                     </h2>
                     <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', lineHeight: '1.55' }}>
