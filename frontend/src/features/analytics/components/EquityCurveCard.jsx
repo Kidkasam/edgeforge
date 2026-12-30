@@ -2,51 +2,44 @@ import React from 'react';
 import {
     AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine,
 } from 'recharts';
-import { motion } from 'framer-motion';
-
-const MotionDiv = motion.div;
 
 const CustomChartTooltip = ({ active, payload, label }) => {
-    if (active && payload && payload.length) {
-        const data = payload[0]?.payload;
-        if (!data) return null;
+    if (!active || !payload || !payload.length) return null;
+    const data = payload[0]?.payload;
+    if (!data) return null;
+    const eq = Number(data.equity || 0);
+    const pnl = Number(data.pnl || 0);
 
-        return (
-            <div className="dash-clean-tooltip">
-                <div className="dash-tooltip-header">
-                    <span className="font-tabular font-bold">{data.label || data.month || data.date || label}</span>
-                    {data.outcome && (
-                        <span className={`dash-tooltip-pill ${data.outcome.toLowerCase()}`}>
-                            {data.outcome}
-                        </span>
-                    )}
+    return (
+        <div className="dash-clean-tooltip">
+            <div className="dash-tooltip-header">
+                <span className="font-tabular">{data.label || data.month || data.date || label}</span>
+                {data.outcome && <span className="dash-tooltip-meta">· {data.outcome}</span>}
+            </div>
+            <div className="dash-tooltip-rows">
+                <div className="dash-tooltip-row">
+                    <span>Equity</span>
+                    <span className={`font-tabular ${eq >= 0 ? 'text-pos' : 'text-neg'}`}>
+                        {eq >= 0 ? '+$' : '-$'}{Math.abs(eq).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
                 </div>
-                <div className="dash-tooltip-rows">
+                {data.pnl != null && (
                     <div className="dash-tooltip-row">
-                        <span>Equity:</span>
-                        <span className="font-tabular font-bold" style={{ color: Number(data.equity) >= 0 ? '#10b981' : '#f43f5e' }}>
-                            {Number(data.equity) >= 0 ? '+' : ''}${Number(data.equity || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        <span>Trade P&amp;L</span>
+                        <span className={`font-tabular ${pnl >= 0 ? 'text-pos' : 'text-neg'}`}>
+                            {pnl >= 0 ? '+$' : '-$'}{Math.abs(pnl).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </span>
                     </div>
-                    {data.pnl != null && (
-                        <div className="dash-tooltip-row">
-                            <span>Trade P&L:</span>
-                            <span className="font-tabular font-bold" style={{ color: Number(data.pnl) >= 0 ? '#34d399' : '#fb7185' }}>
-                                {Number(data.pnl) >= 0 ? '+' : ''}${Number(data.pnl || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </span>
-                        </div>
-                    )}
-                    {data.pair && (
-                        <div className="dash-tooltip-row">
-                            <span>Pair / Side:</span>
-                            <span className="font-tabular text-cyan">{data.pair} ({data.buy_sell})</span>
-                        </div>
-                    )}
-                </div>
+                )}
+                {data.pair && (
+                    <div className="dash-tooltip-row">
+                        <span>Instrument</span>
+                        <span className="font-tabular">{data.pair} · {data.buy_sell}</span>
+                    </div>
+                )}
             </div>
-        );
-    }
-    return null;
+        </div>
+    );
 };
 
 export default function EquityCurveCard({
@@ -62,27 +55,28 @@ export default function EquityCurveCard({
         : (perTradeSeries.length > 0 ? perTradeSeries : [{ label: 'No Trades', equity: 0 }]);
 
     return (
-        <MotionDiv
-            className="glass-card dash-chart-box"
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35 }}
-        >
+        <section className="dash-panel dash-chart-box">
             <div className="dash-box-header">
                 <div>
-                    <h3 className="dash-box-title">Account Equity Curve</h3>
-                    <p className="dash-box-subtitle">Capital growth and trajectory progression</p>
+                    <h2 className="dash-box-title">Equity Curve</h2>
+                    <p className="dash-box-subtitle">Cumulative net P&amp;L across selected accounts</p>
                 </div>
 
                 <div className="dash-chart-controls">
-                    <div className="dash-tab-group">
+                    <div className="dash-tab-group" role="tablist" aria-label="Equity curve grouping">
                         <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeChartTab === 'cumulative'}
                             className={`dash-tab-btn ${activeChartTab === 'cumulative' ? 'active' : ''}`}
                             onClick={() => onChangeTab('cumulative')}
                         >
                             Monthly
                         </button>
                         <button
+                            type="button"
+                            role="tab"
+                            aria-selected={activeChartTab === 'trades'}
                             className={`dash-tab-btn ${activeChartTab === 'trades' ? 'active' : ''}`}
                             onClick={() => onChangeTab('trades')}
                         >
@@ -90,10 +84,13 @@ export default function EquityCurveCard({
                         </button>
                     </div>
 
-                    <div className="dash-timeframe-group">
+                    <div className="dash-timeframe-group" role="tablist" aria-label="Timeframe">
                         {['ALL', 'YTD', '90D', '30D'].map((tf) => (
                             <button
                                 key={tf}
+                                type="button"
+                                role="tab"
+                                aria-selected={chartTimeframe === tf}
                                 className={`dash-tf-pill ${chartTimeframe === tf ? 'active' : ''}`}
                                 onClick={() => onChangeTimeframe(tf)}
                             >
@@ -104,45 +101,41 @@ export default function EquityCurveCard({
                 </div>
             </div>
 
-            <div style={{ height: '310px', width: '100%', minWidth: 0, marginTop: '0.75rem' }}>
+            <div className="dash-equity-canvas">
                 <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                    <AreaChart data={chartData} margin={{ top: 10, right: 10, bottom: 0, left: 0 }}>
-                        <defs>
-                            <linearGradient id="sovereignIndigoGrad" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="0%" stopColor="#6366f1" stopOpacity={0.35} />
-                                <stop offset="100%" stopColor="#6366f1" stopOpacity={0.0} />
-                            </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
-                        <ReferenceLine y={0} stroke="rgba(255,255,255,0.15)" strokeDasharray="3 3" />
+                    <AreaChart data={chartData} margin={{ top: 10, right: 8, bottom: 0, left: 0 }}>
+                        <CartesianGrid strokeDasharray="2 2" stroke="var(--border-color)" vertical={false} />
+                        <ReferenceLine y={0} stroke="var(--border-bright)" />
                         <XAxis
                             dataKey={activeChartTab === 'cumulative' ? 'month' : 'index'}
-                            stroke="#475569"
-                            tick={{ fontSize: 11, fill: '#94a3b8' }}
+                            stroke="var(--text-dim)"
+                            tick={{ fontSize: 11, fill: 'var(--text-muted)' }}
                             axisLine={false}
                             tickLine={false}
-                            tickFormatter={(v) => (activeChartTab === 'cumulative' ? v : `T#${v}`)}
+                            tickFormatter={(v) => (activeChartTab === 'cumulative' ? v : `#${v}`)}
                         />
                         <YAxis
-                            stroke="#475569"
-                            tick={{ fontSize: 11, fill: '#94a3b8' }}
+                            stroke="var(--text-dim)"
+                            tick={{ fontSize: 11, fill: 'var(--text-muted)' }}
                             axisLine={false}
                             tickLine={false}
                             tickFormatter={(v) => `$${v}`}
+                            width={64}
                         />
                         <Tooltip content={<CustomChartTooltip />} />
                         <Area
                             type="monotone"
                             dataKey="equity"
-                            stroke="#6366f1"
-                            strokeWidth={2.5}
-                            fill="url(#sovereignIndigoGrad)"
+                            stroke="#2563eb"
+                            strokeWidth={2}
+                            fill="#2563eb"
+                            fillOpacity={0.08}
                             dot={false}
-                            activeDot={{ r: 6, fill: '#818cf8', stroke: '#ffffff', strokeWidth: 2 }}
+                            activeDot={{ r: 4, fill: '#2563eb', stroke: 'var(--surface-50)', strokeWidth: 2 }}
                         />
                     </AreaChart>
                 </ResponsiveContainer>
             </div>
-        </MotionDiv>
+        </section>
     );
 }

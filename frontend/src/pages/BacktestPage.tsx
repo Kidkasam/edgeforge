@@ -12,6 +12,8 @@ import '../features/backtest/Backtest.css';
 import { backtestService } from '../services/api';
 import { useToast } from '../hooks/useToast';
 import type {
+    BacktestArchiveItem,
+    BacktestCandlePoint,
     BacktestDataset,
     BacktestOrder,
     BacktestSession,
@@ -27,12 +29,25 @@ const TIMEFRAMES = [
     { value: '1h', label: '1H' },
     { value: '4h', label: '4H' },
     { value: '1day', label: '1D' },
+    { value: '1week', label: '1W' },
 ];
+
+const TIMEFRAME_SECONDS: Record<string, number> = {
+    '1min': 60,
+    '5min': 300,
+    '15min': 900,
+    '30min': 1800,
+    '1h': 3600,
+    '4h': 14400,
+    '1day': 86400,
+    '1week': 604800,
+};
 
 const HTF_OPTIONS = [
     { value: '1h', label: '1H' },
     { value: '4h', label: '4H' },
     { value: '1day', label: '1D' },
+    { value: '1week', label: '1W' },
 ];
 
 const QUICK_SYMBOLS = ['EUR/USD', 'GBP/USD', 'USD/JPY', 'XAU/USD', 'GBP/JPY', 'BTCUSDT', 'ETHUSDT', 'SPY', 'QQQ'];
@@ -44,12 +59,41 @@ function fmtMoney(val: number): string {
 
 function fmtPx(val: number | null | undefined, symbol: string): string {
     if (val === null || val === undefined) return '—';
-    const digits = symbol.toUpperCase().includes('JPY') || symbol.toUpperCase().includes('XAU') ? 3 : symbol.toUpperCase().includes('BTC') || symbol.toUpperCase().includes('ETH') ? 2 : 5;
+    const sym = symbol.toUpperCase();
+    const digits =
+        sym.includes('JPY') || sym.includes('XAU') || sym.includes('XAG')
+            ? 3
+            : sym.includes('BTC') ||
+                sym.includes('ETH') ||
+                sym.includes('SOL') ||
+                sym.includes('SPY') ||
+                sym.includes('QQQ') ||
+                sym.includes('NAS') ||
+                sym.includes('US30') ||
+                sym.includes('SPX') ||
+                sym.includes('NDX') ||
+                sym.includes('DE30') ||
+                sym.includes('DE40') ||
+                sym.includes('UK100')
+              ? 2
+              : 5;
     return Number(val).toFixed(digits);
 }
 
 function fmtTime(ts: number): string {
     return new Date(ts * 1000).toISOString().replace('T', ' ').slice(0, 16);
+}
+
+function fmtDateOnly(ts: number | null | undefined): string {
+    if (!ts) return '—';
+    return new Date(ts * 1000).toISOString().slice(0, 10);
+}
+
+function mergeCandlesAsc(existing: BacktestCandlePoint[], prepended: BacktestCandlePoint[]): BacktestCandlePoint[] {
+    const byTime = new Map<number, BacktestCandlePoint>();
+    for (const c of prepended) byTime.set(c.time, c);
+    for (const c of existing) byTime.set(c.time, c);
+    return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
 }
 
 function extractApiError(err: unknown, fallback: string): string {
@@ -64,6 +108,7 @@ export default function BacktestPage() {
     const toast = useToast();
     const [sessions, setSessions] = useState<BacktestSession[]>([]);
     const [datasets, setDatasets] = useState<BacktestDataset[]>([]);
+    const [archives, setArchives] = useState<BacktestArchiveItem[]>([]);
     const [activeState, setActiveState] = useState<BacktestState | null>(null);
     const [displayTf, setDisplayTf] = useState<string>('15min');
     const [layoutMode, setLayoutMode] = useState<'single' | 'dual'>('single');
@@ -81,10 +126,13 @@ export default function BacktestPage() {
     const [showSetup, setShowSetup] = useState<boolean>(false);
     const [ledgerTab, setLedgerTab] = useState<'open' | 'pending' | 'closed' | 'curve'>('open');
     const [isBusy, setIsBusy] = useState<boolean>(false);
+    const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
+    const [exhaustedTfs, setExhaustedTfs] = useState<Record<string, boolean>>({});
     const [isLoading, setIsLoading] = useState<boolean>(true);
     const [isPlaying, setIsPlaying] = useState<boolean>(false);
     const [playSpeedMs, setPlaySpeedMs] = useState<number>(700);
     const playBusyRef = useRef<boolean>(false);
+    const loadMoreBusyRef = useRef<boolean>(false);
 
     // Setup form state
     const [symbolQuery, setSymbolQuery] = useState<string>('EUR/USD');
@@ -101,6 +149,13 @@ export default function BacktestPage() {
     const [selectedDatasetId, setSelectedDatasetId] = useState<string>('');
     const [csvFile, setCsvFile] = useState<File | null>(null);
     const [csvSymbol, setCsvSymbol] = useState<string>('NAS100');
+    const [saveCsvToArchive, setSaveCsvToArchive] = useState<boolean>(true);
+    const [syncSymbol, setSyncSymbol] = useState<string>('EUR/USD');
+    const [syncSource, setSyncSource] = useState<'AUTO' | 'BINANCE_VISION' | 'DUKASCOPY'>('AUTO');
+    const [syncStartDate, setSyncStartDate] = useState<string>('');
+    const [syncEndDate, setSyncEndDate] = useState<string>('');
+    const [isSyncingArchive, setIsSyncingArchive] = useState<boolean>(false);
+    const [jumpDate, setJumpDate] = useState<string>('');
 
     // Order ticket state
     const [side, setSide] = useState<'BUY' | 'SELL'>('BUY');
@@ -114,15 +169,17 @@ export default function BacktestPage() {
 
     const loadSessionsAndDatasets = useCallback(async () => {
         try {
-            const [sessList, dsList, symInfo] = await Promise.all([
+            const [sessList, dsList, symInfo, archiveInfo] = await Promise.all([
                 backtestService.getSessions(),
                 backtestService.getDatasets(),
                 backtestService.searchSymbols(''),
+                backtestService.getArchives(),
             ]);
             setSessions(sessList);
             setDatasets(dsList);
             setSymbolResults(symInfo.results);
             setTdConfigured(symInfo.twelve_data_configured);
+            setArchives(archiveInfo.archives);
             return sessList;
         } catch (err) {
             toast.error(extractApiError(err, 'Failed to load backtest sessions.'));
@@ -148,6 +205,11 @@ export default function BacktestPage() {
             setActiveState(state);
             setDisplayTf(state.display_timeframe);
             setHorizontalLines([]);
+            setJumpDate(state.current_candle ? fmtDateOnly(state.current_candle.time) : '');
+            setExhaustedTfs({
+                [state.display_timeframe]: state.has_more_left === false,
+                ...(state.htf_timeframe ? { [state.htf_timeframe]: state.htf_has_more_left === false } : {}),
+            });
         } catch (err) {
             toast.error(extractApiError(err, 'Failed to load session state.'));
         } finally {
@@ -213,38 +275,117 @@ export default function BacktestPage() {
         }
     };
 
-    const handleLoadMore = async () => {
+    const handleLoadMore = useCallback(async (targetTf?: string, silent = false) => {
         if (!activeState || activeState.session.dataset_provider === 'CSV') return;
+        const chosenTf = targetTf || displayTf;
+        if (loadMoreBusyRef.current || exhaustedTfs[chosenTf]) return;
+        loadMoreBusyRef.current = true;
+        if (!silent) setIsPlaying(false);
+        setIsLoadingMore(true);
+        try {
+            const isArchive = activeState.session.dataset_provider === 'ARCHIVE';
+            const isHtfOnly = Boolean(activeHtfParam && chosenTf === activeHtfParam && chosenTf !== displayTf);
+            const targetSeries = isHtfOnly ? (activeState.htf_candles ?? []) : activeState.candles;
+            const beforeTime = isArchive ? targetSeries[0]?.time : undefined;
+
+            const next = await backtestService.loadMore(activeState.session.id, {
+                count: 1500,
+                display_tf: displayTf,
+                target_tf: chosenTf,
+                ...(beforeTime !== undefined ? { before_time: beforeTime } : {}),
+                ...(activeHtfParam ? { htf_tf: activeHtfParam } : {}),
+            });
+            if ('prepended_candles' in next) {
+                const loadedTf = next.loaded_timeframe || chosenTf;
+                setActiveState((prev) => {
+                    if (!prev) return prev;
+                    const updatedCandles =
+                        loadedTf === prev.display_timeframe
+                            ? mergeCandlesAsc(prev.candles, next.prepended_candles)
+                            : prev.candles;
+                    const updatedHtfCandles =
+                        prev.htf_timeframe && loadedTf === prev.htf_timeframe
+                            ? mergeCandlesAsc(prev.htf_candles ?? [], next.prepended_candles)
+                            : prev.htf_candles;
+                    return {
+                        ...prev,
+                        candles: updatedCandles,
+                        htf_candles: updatedHtfCandles,
+                        has_more_left: loadedTf === prev.display_timeframe ? next.has_more_left : prev.has_more_left,
+                        htf_has_more_left:
+                            prev.htf_timeframe && loadedTf === prev.htf_timeframe
+                                ? next.has_more_left
+                                : prev.htf_has_more_left,
+                    };
+                });
+            } else {
+                setActiveState(next);
+            }
+            const added = next.added_candles ?? 0;
+            if (added === 0 || next.has_more_left === false) {
+                setExhaustedTfs((prev) => ({ ...prev, [chosenTf]: true }));
+                if (!silent) toast.info(`Reached earliest available ${chosenTf} bar.`);
+            } else if (!silent) {
+                toast.success(`Loaded ${added} earlier ${chosenTf} bars.`);
+            }
+        } catch (err) {
+            if (!silent) toast.error(extractApiError(err, 'Failed to load earlier bars.'));
+        } finally {
+            loadMoreBusyRef.current = false;
+            setIsLoadingMore(false);
+        }
+    }, [activeHtfParam, activeState, displayTf, exhaustedTfs, toast]);
+
+    const handleJumpToDate = async () => {
+        if (!activeState || !jumpDate) return;
         setIsPlaying(false);
         setIsBusy(true);
         try {
-            const next = await backtestService.loadMore(activeState.session.id, {
-                count: 1000,
+            const next = await backtestService.jump(activeState.session.id, {
+                target_date: jumpDate,
                 display_tf: displayTf,
                 ...(activeHtfParam ? { htf_tf: activeHtfParam } : {}),
             });
             setActiveState(next);
-            const added = next.added_candles ?? 0;
-            if (added > 0) {
-                toast.success(`Loaded ${added} earlier bars (total ${next.total_candles}).`);
-            } else {
-                toast.info('No earlier bars returned by provider.');
-            }
+            setExhaustedTfs({
+                [next.display_timeframe]: next.has_more_left === false,
+                ...(next.htf_timeframe ? { [next.htf_timeframe]: next.htf_has_more_left === false } : {}),
+            });
+            toast.success(`Jumped to ${jumpDate}.`);
         } catch (err) {
-            toast.error(extractApiError(err, 'Failed to load earlier bars.'));
+            toast.error(extractApiError(err, 'Could not jump to selected date.'));
         } finally {
             setIsBusy(false);
         }
     };
 
     const handleSwitchDisplayTf = async (tf: string) => {
+        if (activeState && activeState.session.dataset_provider === 'CSV') {
+            const baseSec = TIMEFRAME_SECONDS[activeState.session.base_timeframe] ?? 900;
+            const targetSec = TIMEFRAME_SECONDS[tf] ?? 900;
+            if (targetSec < baseSec) {
+                toast.info(`CSV dataset base timeframe is ${activeState.session.base_timeframe}. Upload a lower-timeframe CSV to inspect ${tf}.`);
+                return;
+            }
+        }
         setDisplayTf(tf);
         if (!activeState) return;
+        setIsBusy(true);
         try {
-            const state = await backtestService.getState(activeState.session.id, tf, activeHtfParam);
+            const state = await backtestService.getState(activeState.session.id, tf, activeHtfParam, true);
             setActiveState(state);
+            setExhaustedTfs((prev) => ({
+                ...prev,
+                [state.display_timeframe]: state.has_more_left === false,
+                ...(state.htf_timeframe ? { [state.htf_timeframe]: state.htf_has_more_left === false } : {}),
+            }));
+            if (tf !== activeState.session.base_timeframe && state.chart_source === 'base') {
+                toast.info(`Provider returned no extra ${tf} bars at this timestamp; showing ${activeState.session.base_timeframe} candles.`);
+            }
         } catch (err) {
-            toast.error(extractApiError(err, 'Failed to aggregate timeframe.'));
+            toast.error(extractApiError(err, 'Failed to load timeframe chart.'));
+        } finally {
+            setIsBusy(false);
         }
     };
 
@@ -255,8 +396,12 @@ export default function BacktestPage() {
         if (!activeState || nextMode !== 'dual') return;
         setIsBusy(true);
         try {
-            const state = await backtestService.getState(activeState.session.id, displayTf, chosenHtf);
+            const state = await backtestService.getState(activeState.session.id, displayTf, chosenHtf, true);
             setActiveState(state);
+            setExhaustedTfs((prev) => ({
+                ...prev,
+                ...(state.htf_timeframe ? { [state.htf_timeframe]: state.htf_has_more_left === false } : {}),
+            }));
         } catch (err) {
             toast.error(extractApiError(err, 'Failed to load higher-timeframe chart.'));
         } finally {
@@ -303,6 +448,11 @@ export default function BacktestPage() {
             setActiveState(created);
             setDisplayTf(created.display_timeframe);
             setHorizontalLines([]);
+            setJumpDate(created.current_candle ? fmtDateOnly(created.current_candle.time) : '');
+            setExhaustedTfs({
+                [created.display_timeframe]: created.has_more_left === false,
+                ...(created.htf_timeframe ? { [created.htf_timeframe]: created.htf_has_more_left === false } : {}),
+            });
             setShowSetup(false);
             await loadSessionsAndDatasets();
             toast.success(`Replay session ready for ${created.session.symbol}.`);
@@ -310,6 +460,64 @@ export default function BacktestPage() {
             toast.error(extractApiError(err, 'Could not start backtest session.'));
         } finally {
             setIsBusy(false);
+        }
+    };
+
+    const handleLaunchArchive = async (archive: BacktestArchiveItem) => {
+        setIsBusy(true);
+        try {
+            const payload: Record<string, unknown> = {
+                archive_symbol: archive.symbol,
+                timeframe: baseTf,
+                name: sessionName.trim() || `${archive.symbol} ${baseTf} Archive`,
+                starting_balance: Number(startingBalance) || 100000,
+                spread_pips: Number(spreadPips) || 0,
+                commission_per_lot: Number(commissionPerLot) || 0,
+            };
+            if (startDate) payload.start_date = startDate;
+            if (activeHtfParam) payload.htf_tf = activeHtfParam;
+            const created = await backtestService.createSession(payload);
+            setActiveState(created);
+            setDisplayTf(created.display_timeframe);
+            setHorizontalLines([]);
+            setJumpDate(created.current_candle ? fmtDateOnly(created.current_candle.time) : '');
+            setExhaustedTfs({
+                [created.display_timeframe]: created.has_more_left === false,
+                ...(created.htf_timeframe ? { [created.htf_timeframe]: created.htf_has_more_left === false } : {}),
+            });
+            setShowSetup(false);
+            await loadSessionsAndDatasets();
+            toast.success(`Archive replay ready for ${created.session.symbol}.`);
+        } catch (err) {
+            toast.error(extractApiError(err, 'Could not launch archive session.'));
+        } finally {
+            setIsBusy(false);
+        }
+    };
+
+    const handleSyncArchive = async () => {
+        if (!syncSymbol.trim() || !syncStartDate) {
+            toast.error('Enter a symbol and start date to sync history.');
+            return;
+        }
+        setIsSyncingArchive(true);
+        try {
+            const res = await backtestService.syncArchive({
+                symbol: syncSymbol.trim(),
+                start_date: syncStartDate,
+                ...(syncEndDate ? { end_date: syncEndDate } : {}),
+                source: syncSource,
+            });
+            const a = res.archive;
+            const info = await backtestService.getArchives();
+            setArchives(info.archives);
+            toast.success(
+                `Synced ${a.symbol} (${(a.counts['1min'] ?? 0).toLocaleString()} 1m bars, ${a.size_mb.toFixed(2)} MB).`,
+            );
+        } catch (err) {
+            toast.error(extractApiError(err, 'Historical archive sync failed.'));
+        } finally {
+            setIsSyncingArchive(false);
         }
     };
 
@@ -324,10 +532,17 @@ export default function BacktestPage() {
             fd.append('file', csvFile);
             fd.append('symbol', csvSymbol.trim() || 'CUSTOM');
             fd.append('timeframe', baseTf);
+            if (saveCsvToArchive) {
+                fd.append('save_to_archive', 'true');
+            }
             const ds = await backtestService.uploadCsvDataset(fd);
-            setDatasets((prev) => [ds, ...prev]);
+            setDatasets((prev) => [ds, ...prev.filter((item) => item.id !== ds.id)]);
             setSelectedDatasetId(String(ds.id));
             setCsvFile(null);
+            if (saveCsvToArchive) {
+                const info = await backtestService.getArchives();
+                setArchives(info.archives);
+            }
             toast.success(`Uploaded ${ds.candles_count} candles for ${ds.symbol}.`);
         } catch (err) {
             toast.error(extractApiError(err, 'CSV upload failed.'));
@@ -448,7 +663,7 @@ export default function BacktestPage() {
                 <div>
                     <h1 className="bt-title">FX Replay Backtesting</h1>
                     <p className="bt-subtitle">
-                        Isolated bar-by-bar simulator powered by Twelve Data, Binance public klines, and uploaded OHLC CSVs.
+                        Isolated bar-by-bar simulator powered by a local DuckDB/Parquet archive (1m–1W), Twelve Data, Binance public klines, and uploaded OHLC CSVs.
                     </p>
                 </div>
                 <div className="bt-header-actions">
@@ -611,13 +826,104 @@ export default function BacktestPage() {
                         </div>
                     )}
 
-                    <div style={{ marginTop: '0.95rem', display: 'flex', justifyContent: 'space-between', gap: '0.8rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                        <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <div className="bt-archive-section" data-testid="backtest-archive-panel">
+                        <div className="bt-archive-head">
+                            <span className="bt-archive-title">Local Historical Archive (1m – 1W Parquet)</span>
+                            <span className="bt-archive-meta">
+                                {archives.length > 0
+                                    ? `${archives.length} ${archives.length === 1 ? 'symbol' : 'symbols'} indexed locally`
+                                    : 'No local archives synced yet'}
+                            </span>
+                        </div>
+
+                        {archives.length > 0 && (
+                            <div className="bt-archive-list">
+                                {archives.map((a) => (
+                                    <div key={a.canonical} className="bt-archive-row">
+                                        <div className="bt-archive-info">
+                                            <span className="bt-archive-sym">{a.symbol}</span>
+                                            <span className="bt-archive-sub">
+                                                {a.source} · {fmtDateOnly(a.start_time)} to {fmtDateOnly(a.end_time)} · {a.size_mb.toFixed(2)} MB
+                                            </span>
+                                            <span className="bt-archive-sub">
+                                                1m: {(a.counts['1min'] ?? 0).toLocaleString()} · 1D: {(a.counts['1day'] ?? 0).toLocaleString()} · {a.available_timeframes.length} TFs
+                                            </span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            className="bt-mini-btn"
+                                            disabled={isBusy}
+                                            onClick={() => void handleLaunchArchive(a)}
+                                        >
+                                            Launch
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
+                        <div className="bt-archive-sync-grid">
+                            <div className="bt-field">
+                                <label htmlFor="bt-sync-symbol">Sync Symbol</label>
+                                <input
+                                    id="bt-sync-symbol"
+                                    value={syncSymbol}
+                                    onChange={(e) => setSyncSymbol(e.target.value)}
+                                    placeholder="EUR/USD, XAU/USD, BTCUSDT"
+                                />
+                            </div>
+                            <div className="bt-field">
+                                <label htmlFor="bt-sync-source">Source</label>
+                                <select
+                                    id="bt-sync-source"
+                                    value={syncSource}
+                                    onChange={(e) => setSyncSource(e.target.value as 'AUTO' | 'BINANCE_VISION' | 'DUKASCOPY')}
+                                >
+                                    <option value="AUTO">Auto</option>
+                                    <option value="DUKASCOPY">Dukascopy (FX / Metals / Indices)</option>
+                                    <option value="BINANCE_VISION">Binance Vision (Crypto)</option>
+                                </select>
+                            </div>
+                            <div className="bt-field">
+                                <label htmlFor="bt-sync-start">From Date</label>
+                                <input
+                                    id="bt-sync-start"
+                                    type="date"
+                                    value={syncStartDate}
+                                    onChange={(e) => setSyncStartDate(e.target.value)}
+                                />
+                            </div>
+                            <div className="bt-field">
+                                <label htmlFor="bt-sync-end">To Date (Optional)</label>
+                                <input
+                                    id="bt-sync-end"
+                                    type="date"
+                                    value={syncEndDate}
+                                    onChange={(e) => setSyncEndDate(e.target.value)}
+                                />
+                            </div>
+                            <button
+                                type="button"
+                                className="btn btn-glass"
+                                disabled={isSyncingArchive || isBusy}
+                                onClick={() => void handleSyncArchive()}
+                            >
+                                {isSyncingArchive ? 'Syncing...' : 'Sync Archive'}
+                            </button>
+                        </div>
+
+                        <p className="bt-archive-hint">
+                            Web sync caps Dukascopy ranges at 180 days per request. For multi-year backfills, run: python manage.py sync_history EURUSD --from 2018-01-01
+                        </p>
+                    </div>
+
+                    <div className="bt-csv-row">
+                        <div className="bt-csv-controls">
                             <input
                                 aria-label="CSV symbol name"
                                 value={csvSymbol}
                                 onChange={(e) => setCsvSymbol(e.target.value)}
-                                style={{ width: 96, padding: '0.4rem 0.5rem', background: 'var(--surface-100)', border: '1px solid var(--border-bright)', borderRadius: 'var(--radius-sm)', color: 'var(--text-primary)', fontSize: '0.8rem' }}
+                                className="bt-csv-sym"
                                 placeholder="Symbol"
                             />
                             <input
@@ -625,8 +931,16 @@ export default function BacktestPage() {
                                 type="file"
                                 accept=".csv,.tsv,.txt"
                                 onChange={(e) => setCsvFile(e.target.files?.[0] || null)}
-                                style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}
+                                className="bt-csv-file"
                             />
+                            <label className="bt-archive-check">
+                                <input
+                                    type="checkbox"
+                                    checked={saveCsvToArchive}
+                                    onChange={(e) => setSaveCsvToArchive(e.target.checked)}
+                                />
+                                Save to Parquet archive
+                            </label>
                             <button type="button" className="btn btn-glass" disabled={isBusy || !csvFile} onClick={() => void handleUploadCsv()}>
                                 <Upload size={14} /> Upload CSV
                             </button>
@@ -690,16 +1004,28 @@ export default function BacktestPage() {
                     {/* Replay Controls Toolbar */}
                     <div className="bt-toolbar">
                         <div className="bt-toolbar-group">
-                            {TIMEFRAMES.map((tf) => (
-                                <button
-                                    key={tf.value}
-                                    type="button"
-                                    className={`bt-tf-btn ${displayTf === tf.value ? 'active' : ''}`}
-                                    onClick={() => void handleSwitchDisplayTf(tf.value)}
-                                >
-                                    {tf.label}
-                                </button>
-                            ))}
+                            {TIMEFRAMES.map((tf) => {
+                                const baseTfVal = activeState.session.base_timeframe;
+                                const isCsvBelowBase =
+                                    activeState.session.dataset_provider === 'CSV' &&
+                                    (TIMEFRAME_SECONDS[tf.value] ?? 900) < (TIMEFRAME_SECONDS[baseTfVal] ?? 900);
+                                return (
+                                    <button
+                                        key={tf.value}
+                                        type="button"
+                                        disabled={isCsvBelowBase || isBusy}
+                                        className={`bt-tf-btn ${displayTf === tf.value ? 'active' : ''}`}
+                                        onClick={() => void handleSwitchDisplayTf(tf.value)}
+                                        title={
+                                            isCsvBelowBase
+                                                ? `CSV base timeframe is ${baseTfVal}. Upload a lower-timeframe CSV for ${tf.label}.`
+                                                : `Load ${tf.label} chart ending at current replay timestamp`
+                                        }
+                                    >
+                                        {tf.label}
+                                    </button>
+                                );
+                            })}
                         </div>
 
                         <div className="bt-toolbar-group">
@@ -724,6 +1050,9 @@ export default function BacktestPage() {
                             <button type="button" className="bt-mini-btn" disabled={!activeState.can_advance || isBusy} onClick={() => void handleStepForward(5)} title="Step +5 bars">
                                 <FastForward size={13} /> +5
                             </button>
+                            <button type="button" className="bt-mini-btn" disabled={!activeState.can_advance || isBusy} onClick={() => void handleStepForward(50)} title="Reveal +50 cached bars">
+                                +50
+                            </button>
                             <select
                                 aria-label="Replay speed"
                                 value={playSpeedMs}
@@ -738,21 +1067,43 @@ export default function BacktestPage() {
                         </div>
 
                         <div className="bt-toolbar-group">
+                            <div className="bt-jump-group">
+                                <input
+                                    type="date"
+                                    aria-label="Jump to date"
+                                    className="bt-jump-input"
+                                    value={jumpDate}
+                                    onChange={(e) => setJumpDate(e.target.value)}
+                                />
+                                <button
+                                    type="button"
+                                    className="bt-mini-btn"
+                                    disabled={!jumpDate || isBusy}
+                                    onClick={() => void handleJumpToDate()}
+                                    title="Jump replay clock to selected UTC date"
+                                >
+                                    Go
+                                </button>
+                            </div>
                             <button
                                 type="button"
                                 className="bt-mini-btn"
-                                disabled={isBusy || activeState.session.dataset_provider === 'CSV'}
-                                onClick={() => void handleLoadMore()}
+                                disabled={isLoadingMore || activeState.session.dataset_provider === 'CSV' || Boolean(exhaustedTfs[displayTf])}
+                                onClick={() => void handleLoadMore(displayTf, false)}
                                 title={
                                     activeState.session.dataset_provider === 'CSV'
                                         ? 'Upload a larger CSV file to add earlier history'
-                                        : 'Fetch and prepend 1,000 earlier bars without shifting the replay cursor'
+                                        : exhaustedTfs[displayTf]
+                                            ? 'Reached earliest available bar for this timeframe'
+                                            : 'Fetch and prepend 1,500 earlier bars (or scroll left on the chart)'
                                 }
                             >
-                                <History size={13} /> Load +1000
+                                <History size={13} /> {isLoadingMore ? 'Loading...' : exhaustedTfs[displayTf] ? 'Earliest' : 'Load +1500'}
                             </button>
                             <span className="bt-progress">
-                                Bar {activeState.cursor_index + 1} / {activeState.total_candles}
+                                {activeState.session.dataset_provider === 'ARCHIVE'
+                                    ? `${activeState.candles.length} shown · ${activeState.current_candle ? `${fmtTime(activeState.current_candle.time)} UTC` : 'Archive'} · ${activeState.total_candles.toLocaleString()} ${displayTf} bars`
+                                    : `${activeState.candles.length} shown · Bar ${activeState.cursor_index + 1} / ${activeState.total_candles}`}
                             </span>
                         </div>
                     </div>
@@ -865,6 +1216,8 @@ export default function BacktestPage() {
                                     <div className="bt-chart-head">
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
                                             <b>{activeSym} · {displayTf} · {activeState.session.dataset_provider}</b>
+                                            {isLoadingMore && <span className="bt-progress">Loading earlier bars...</span>}
+                                            {!isLoadingMore && exhaustedTfs[displayTf] && <span className="bt-progress">Start of history</span>}
                                             {indicators.ema20 && <span className="bt-legend-ema20">EMA20</span>}
                                             {indicators.ema50 && <span className="bt-legend-ema50">EMA50</span>}
                                             {indicators.ema200 && <span className="bt-legend-ema200">EMA200</span>}
@@ -877,6 +1230,7 @@ export default function BacktestPage() {
                                     </div>
                                     <BacktestChart
                                         candles={activeState.candles}
+                                        symbol={activeSym}
                                         openOrders={activeState.open_orders}
                                         pendingOrders={activeState.pending_orders}
                                         trades={activeState.trades}
@@ -887,6 +1241,10 @@ export default function BacktestPage() {
                                         onAddHorizontalLine={handleAddHorizontalLine}
                                         resetSignal={resetSignal}
                                         compact={layoutMode === 'dual'}
+                                        viewKey={`${activeState.session.id}-${displayTf}`}
+                                        onRequestMoreHistory={() => void handleLoadMore(displayTf, true)}
+                                        isLoadingMore={isLoadingMore}
+                                        hasMoreLeft={activeState.session.dataset_provider !== 'CSV' && !exhaustedTfs[displayTf]}
                                         testId="backtest-chart-canvas"
                                     />
                                 </div>
@@ -901,6 +1259,7 @@ export default function BacktestPage() {
                                         </div>
                                         <BacktestChart
                                             candles={activeState.htf_candles ?? []}
+                                            symbol={activeSym}
                                             openOrders={activeState.open_orders}
                                             pendingOrders={activeState.pending_orders}
                                             trades={activeState.trades}
@@ -911,6 +1270,10 @@ export default function BacktestPage() {
                                             onAddHorizontalLine={handleAddHorizontalLine}
                                             resetSignal={resetSignal}
                                             compact
+                                            viewKey={`${activeState.session.id}-${activeState.htf_timeframe || htfTf}`}
+                                            onRequestMoreHistory={() => void handleLoadMore(activeState.htf_timeframe || htfTf, true)}
+                                            isLoadingMore={isLoadingMore}
+                                            hasMoreLeft={activeState.session.dataset_provider !== 'CSV' && !exhaustedTfs[activeState.htf_timeframe || htfTf]}
                                             testId="backtest-htf-chart-canvas"
                                         />
                                     </div>
@@ -1053,7 +1416,7 @@ export default function BacktestPage() {
                                                 <XAxis dataKey="index" hide />
                                                 <YAxis domain={['auto', 'auto']} width={72} tick={{ fill: '#94a3b8', fontSize: 11 }} />
                                                 <Tooltip />
-                                                <Area type="monotone" dataKey="equity" stroke="#6366f1" fill="rgba(99, 102, 241, 0.18)" strokeWidth={2} />
+                                                <Area type="monotone" dataKey="equity" stroke="#2563eb" fill="#2563eb" fillOpacity={0.08} strokeWidth={2} />
                                             </AreaChart>
                                         </ResponsiveContainer>
                                     </div>

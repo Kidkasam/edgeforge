@@ -1,12 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import {
-    ChevronRight, Calendar as CalendarIcon, AlertTriangle, Plus, RefreshCw,
-} from 'lucide-react';
-import { motion } from 'framer-motion';
-import Loader from '../components/Loader';
+import { AlertTriangle, Plus, RefreshCw } from 'lucide-react';
+import { DashboardSkeleton } from '../components/Skeleton';
 import AccountSwitcher from '../components/AccountSwitcher';
-import AccountsClassificationMatrix from '../components/AccountsClassificationMatrix';
 import PropRiskGuard from '../components/PropRiskGuard';
 import { useAccount } from '../hooks/useAccount';
 import { useDashboardAnalytics } from '../features/analytics/hooks/useDashboardAnalytics';
@@ -17,8 +12,6 @@ import SessionEdgeCard from '../features/analytics/components/SessionEdgeCard';
 import PairLeaderboardCard from '../features/analytics/components/PairLeaderboardCard';
 import RecentExecutionsCard from '../features/analytics/components/RecentExecutionsCard';
 import '../features/analytics/Dashboard.css';
-
-const MotionDiv = motion.div;
 
 export default function Dashboard({ onOpenAddTrade }) {
     const [activeChartTab, setActiveChartTab] = useState('cumulative');
@@ -55,30 +48,28 @@ export default function Dashboard({ onOpenAddTrade }) {
 
     const streakInfo = overview?.streak || { type: 'none', count: 0 };
 
-    if (isLoading) return <Loader text="Forging Executive Analytics" fullScreen />;
+    if (isLoading) return <DashboardSkeleton />;
 
     if (error && !overview && !stats) {
         const isForbidden = error?.response?.status === 403;
         return (
             <div className="dash-container dash-error-wrap">
-                <div className="glass-card dash-error-card">
-                    <div className="dash-error-icon">
-                        <AlertTriangle size={26} />
-                    </div>
-                    <h3 className="dash-error-title">
-                        {isForbidden ? 'Access Restricted' : 'Analytics Sync Unavailable'}
-                    </h3>
+                <div className="dash-error-card">
+                    <AlertTriangle size={22} className="dash-error-icon" />
+                    <h1 className="dash-error-title">
+                        {isForbidden ? 'Access restricted' : 'Unable to load analytics'}
+                    </h1>
                     <p className="dash-error-text">
                         {isForbidden
-                            ? (error?.response?.data?.detail || 'You do not have permission to view analytics for this account scope.')
-                            : 'Unable to synchronize performance analytics with the API server right now. Check your connection and retry.'}
+                            ? (error?.response?.data?.detail || 'You do not have permission to view analytics for this account.')
+                            : 'Check your connection to the API server and try again.'}
                     </p>
                     <button
                         type="button"
                         onClick={() => refetchAll()}
                         className="btn btn-primary dash-error-btn"
                     >
-                        <RefreshCw size={15} /> Reconnect Ledger Node
+                        <RefreshCw size={14} /> Retry
                     </button>
                 </div>
             </div>
@@ -95,37 +86,36 @@ export default function Dashboard({ onOpenAddTrade }) {
         <div className="dash-container">
             <div className="dash-top-bar">
                 <div>
-                    <h1 className="dash-page-title">Performance Terminal</h1>
-                    <p className="dash-page-desc">Institutional risk metrics, execution telemetry & multi-account tracking</p>
+                    <h1 className="dash-page-title">Performance Overview</h1>
+                    <p className="dash-page-desc">Account overview, risk limits, and recent trades.</p>
                 </div>
 
                 <div className="dash-top-actions">
                     <button
+                        type="button"
                         onClick={() => refetchAll()}
-                        className="theme-toggle btn-refresh-round"
-                        title="Refresh Analytics"
+                        className="btn btn-glass dash-action-btn"
+                        title="Refresh analytics"
                     >
-                        <RefreshCw size={15} className={isRefreshing ? 'spin-icon' : ''} />
+                        <RefreshCw size={14} className={isRefreshing ? 'spin-icon' : ''} />
+                        <span>Refresh</span>
                     </button>
-                    <Link to="/calendar" className="btn btn-glass btn-sm-action">
-                        <CalendarIcon size={15} /> Prop Calendar
-                    </Link>
                     <button
+                        type="button"
                         onClick={() => onOpenAddTrade?.()}
-                        className="btn btn-primary btn-sm-action"
+                        className="btn btn-primary dash-action-btn"
                     >
-                        <Plus size={15} strokeWidth={2.5} /> Log Trade
+                        <Plus size={14} strokeWidth={2.25} />
+                        <span>Log Trade</span>
                     </button>
                 </div>
             </div>
 
-            <AccountSwitcher />
+            <AccountSwitcher compact />
 
             <KpiGrid overview={overview} winLossCounts={winLossCounts} streakInfo={streakInfo} />
 
-            <PropRiskGuard accountName={activeAccountLabel} riskOverride={riskStatus} />
-
-            <div className="dash-main-charts-row">
+            <div className="dash-primary-row">
                 <EquityCurveCard
                     activeChartTab={activeChartTab}
                     onChangeTab={setActiveChartTab}
@@ -134,35 +124,14 @@ export default function Dashboard({ onOpenAddTrade }) {
                     monthlySeries={equityData?.monthly || []}
                     perTradeSeries={equityData?.per_trade || []}
                 />
+                <PropRiskGuard accountName={activeAccountLabel} riskOverride={riskStatus} />
+            </div>
+
+            <div className="dash-triple-grid">
                 <OutcomeMatrixCard
                     winRate={Number(overview?.win_rate || 0)}
                     winLossCounts={winLossCounts}
                 />
-            </div>
-
-            <MotionDiv
-                className="glass-card dash-calendar-banner"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.35 }}
-            >
-                <div className="dash-cal-banner-left">
-                    <div className="dash-cal-banner-icon">
-                        <CalendarIcon size={20} />
-                    </div>
-                    <div>
-                        <h4 className="dash-cal-banner-title">Prop Firm Daily Performance Calendar</h4>
-                        <p className="dash-cal-banner-desc">Inspect day-by-day P&L breakdown, weekly totals, session alpha, and execution charts</p>
-                    </div>
-                </div>
-                <Link to="/calendar" className="btn btn-primary dash-cal-banner-btn">
-                    Launch Prop Calendar <ChevronRight size={15} />
-                </Link>
-            </MotionDiv>
-
-            <AccountsClassificationMatrix />
-
-            <div className="dash-dual-grid">
                 <SessionEdgeCard sessionBreakdown={stats?.session_breakdown || []} />
                 <PairLeaderboardCard pairPerformance={stats?.pair_leaderboard || []} />
             </div>

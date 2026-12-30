@@ -40,7 +40,9 @@ import {
 } from '../schemas/api';
 import { z } from 'zod';
 import type {
+    BacktestArchiveItem,
     BacktestDataset,
+    BacktestLoadMoreResponse,
     BacktestSession,
     BacktestState,
     BacktestSymbolResult,
@@ -472,6 +474,19 @@ export const backtestService = {
         const response = await api.get('backtest/symbols/', { params: { q } });
         return response.data;
     },
+    getArchives: async (): Promise<{ archives: BacktestArchiveItem[]; timeframes: string[] }> => {
+        const response = await api.get('backtest/archive/');
+        return response.data;
+    },
+    syncArchive: async (payload: {
+        symbol: string;
+        start_date: string;
+        end_date?: string;
+        source?: 'AUTO' | 'BINANCE_VISION' | 'DUKASCOPY';
+    }): Promise<{ archive: BacktestArchiveItem }> => {
+        const response = await api.post('backtest/archive/sync/', payload);
+        return response.data;
+    },
     getDatasets: async (): Promise<BacktestDataset[]> => {
         const response = await api.get('backtest/datasets/');
         return response.data;
@@ -507,17 +522,28 @@ export const backtestService = {
     deleteSession: async (id: number): Promise<void> => {
         await api.delete(`backtest/sessions/${id}/`);
     },
-    getState: async (id: number, displayTf?: string, htfTf?: string): Promise<BacktestState> => {
+    getState: async (id: number, displayTf?: string, htfTf?: string, fetchMtf?: boolean): Promise<BacktestState> => {
         const params: Record<string, string> = {};
         if (displayTf) params.display_tf = displayTf;
         if (htfTf) params.htf_tf = htfTf;
+        if (fetchMtf) params.fetch_mtf = '1';
         const response = await api.get(`backtest/sessions/${id}/state/`, {
             params: Object.keys(params).length ? params : undefined,
         });
         return response.data;
     },
-    loadMore: async (id: number, payload: { count?: number; display_tf?: string; htf_tf?: string }): Promise<BacktestState> => {
+    loadMore: async (
+        id: number,
+        payload: { count?: number; display_tf?: string; htf_tf?: string; target_tf?: string; before_time?: number },
+    ): Promise<BacktestLoadMoreResponse> => {
         const response = await api.post(`backtest/sessions/${id}/load-more/`, payload);
+        return response.data;
+    },
+    jump: async (
+        id: number,
+        payload: { target_date?: string; target_time?: number; display_tf?: string; htf_tf?: string },
+    ): Promise<BacktestState> => {
+        const response = await api.post(`backtest/sessions/${id}/jump/`, payload);
         return response.data;
     },
     advance: async (id: number, payload: { steps?: number; target_index?: number; display_tf?: string; htf_tf?: string }): Promise<BacktestState> => {

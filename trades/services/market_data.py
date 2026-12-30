@@ -19,6 +19,7 @@ TIMEFRAME_SECONDS = {
     '1h': 3600,
     '4h': 14400,
     '1day': 86400,
+    '1week': 604800,
 }
 
 TWELVE_DATA_INTERVALS = {
@@ -29,6 +30,7 @@ TWELVE_DATA_INTERVALS = {
     '1h': '1h',
     '4h': '4h',
     '1day': '1day',
+    '1week': '1week',
 }
 
 BINANCE_INTERVALS = {
@@ -39,6 +41,7 @@ BINANCE_INTERVALS = {
     '1h': '1h',
     '4h': '4h',
     '1day': '1d',
+    '1week': '1w',
 }
 
 KNOWN_FIAT_OR_METAL = ('USD', 'EUR', 'GBP', 'JPY', 'AUD', 'NZD', 'CAD', 'CHF', 'XAU', 'XAG', 'XPT', 'XPD')
@@ -59,6 +62,7 @@ def normalize_timeframe(tf: str) -> str:
         '1h': '1h', '60m': '1h', 'h1': '1h',
         '4h': '4h', '240m': '4h', 'h4': '4h',
         '1d': '1day', 'd1': '1day', 'd': '1day', '1day': '1day',
+        '1w': '1week', 'w1': '1week', 'w': '1week', '1week': '1week',
     }
     return aliases.get(cleaned, '15min')
 
@@ -406,17 +410,50 @@ def store_dataset_candles(
     return dataset
 
 
-def prepend_earlier_candles(session, count: int = 1000) -> int:
-    """Fetch older historical candles before dataset.start_time and shift session.cursor_index cleanly."""
-    dataset = session.dataset
-    if dataset.provider == 'CSV':
+def prepend_earlier_candles(session, count: int = 1500, target_timeframe: Optional[str] = None) -> int:
+    """Fetch older historical candles before dataset.start_time for any timeframe.
+
+    - For the session's base timeframe, shifts `session.cursor_index` forward by `added` so the replay stays anchored.
+    - For a separate MTF timeframe dataset, extends that cached dataset backward without shifting `session.cursor_index`.
+    """
+    base_dataset = session.dataset
+    if base_dataset.provider == 'CSV':
         raise MarketDataError('Upload a larger CSV file to add earlier history to a CSV dataset.')
+
+    base_tf = normalize_timeframe(session.base_timeframe)
+    tf = normalize_timeframe(target_timeframe or base_tf)
+    is_base = (tf == base_tf)
+
+    if is_base:
+        dataset = base_dataset
+    else:
+        dataset = BacktestDataset.objects.filter(
+            user=session.user,
+            provider=base_dataset.provider,
+            symbol=session.symbol,
+            timeframe=tf,
+        ).order_by('-candles_count', '-created_at').first()
+        if dataset is None:
+            # Initialize the MTF dataset up to the current replay candle first
+            cutoff_candle = BacktestCandle.objects.filter(dataset=base_dataset).order_by('time')[max(0, int(session.cursor_index)):max(0, int(session.cursor_index)) + 1]
+            cutoff_ts = cutoff_candle[0].time if cutoff_candle else base_dataset.end_time
+            if not cutoff_ts:
+                raise MarketDataError('Dataset has no timestamp anchor.')
+            end_dt_str = datetime.fromtimestamp(int(cutoff_ts), tz=dt_timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+            batch = max(250, min(5000, int(count or 1500)))
+            if base_dataset.provider == 'BINANCE':
+                _, fetched = fetch_binance_candles(session.symbol, tf, limit=batch, end_date=end_dt_str)
+            else:
+                _, fetched = fetch_twelve_data_candles(session.symbol, tf, outputsize=batch, end_date=end_dt_str)
+            dataset = _upsert_mtf_dataset(session.user, base_dataset.provider, session.symbol, tf, fetched)
+            return len(fetched) if dataset is not None else 0
+
     earliest_ts = dataset.start_time
     if not earliest_ts:
         raise MarketDataError('Dataset has no start timestamp.')
 
     end_dt_str = datetime.fromtimestamp(int(earliest_ts) - 1, tz=dt_timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
-    batch = max(100, min(5000, int(count or 1000)))
+    batch = max(100, min(5000, int(count or 1500)))
     if dataset.provider == 'BINANCE':
         _, fetched = fetch_binance_candles(dataset.symbol, dataset.timeframe, limit=batch, end_date=end_dt_str)
     else:
@@ -451,8 +488,9 @@ def prepend_earlier_candles(session, count: int = 1000) -> int:
             dataset.start_time = first_candle.time if first_candle else dataset.start_time
             dataset.candles_count = after_count
             dataset.save(update_fields=['start_time', 'candles_count'])
-            session.cursor_index = int(session.cursor_index) + added
-            session.save(update_fields=['cursor_index', 'updated_at'])
+            if is_base:
+                session.cursor_index = int(session.cursor_index) + added
+                session.save(update_fields=['cursor_index', 'updated_at'])
     return added
 
 
@@ -522,3 +560,125 @@ def aggregate_candles(candles: list[dict], target_timeframe: str) -> list[dict]:
     if cur is not None:
         aggregated.append(cur)
     return aggregated
+
+
+def _upsert_mtf_dataset(user, provider: str, symbol: str, timeframe: str, candles: list[dict]) -> Optional[BacktestDataset]:
+    """Create or extend a user's cached dataset for `(provider, symbol, timeframe)`."""
+    if not candles:
+        return None
+    tf = normalize_timeframe(timeframe)
+    with transaction.atomic():
+        dataset = BacktestDataset.objects.filter(
+            user=user,
+            provider=provider,
+            symbol=symbol[:32],
+            timeframe=tf,
+        ).order_by('-candles_count', '-created_at').first()
+        if dataset is None:
+            return store_dataset_candles(user, provider, symbol, tf, candles, label=f'{symbol} {tf} ({provider} MTF)')
+
+        BacktestCandle.objects.bulk_create(
+            [
+                BacktestCandle(
+                    dataset=dataset,
+                    time=int(c['time']),
+                    open=Decimal(str(c['open'])),
+                    high=Decimal(str(c['high'])),
+                    low=Decimal(str(c['low'])),
+                    close=Decimal(str(c['close'])),
+                    volume=Decimal(str(c.get('volume') or '0')),
+                )
+                for c in candles
+            ],
+            batch_size=500,
+            ignore_conflicts=True,
+        )
+        qs = BacktestCandle.objects.filter(dataset=dataset).order_by('time')
+        first_c = qs.first()
+        last_c = qs.last()
+        dataset.start_time = first_c.time if first_c else dataset.start_time
+        dataset.end_time = last_c.time if last_c else dataset.end_time
+        dataset.candles_count = qs.count()
+        dataset.save(update_fields=['start_time', 'end_time', 'candles_count'])
+    return dataset
+
+
+def get_mtf_candles_for_session(
+    session,
+    target_timeframe: str,
+    revealed_base_candles: list[dict],
+    allow_fetch: bool = False,
+    target_bars: int = 500,
+) -> tuple[list[dict], str]:
+    """Return full, zero-future-leakage candles for ANY timeframe ending at the current replay bar.
+
+    Returns `(candles, source)` where `source` is one of `'base'`, `'mtf_cache'`, `'mtf_fetched'`, or `'aggregated'`.
+    """
+    tf = normalize_timeframe(target_timeframe)
+    base_tf = normalize_timeframe(session.base_timeframe)
+    if not revealed_base_candles:
+        return [], 'base'
+    if tf == base_tf:
+        return revealed_base_candles, 'base'
+
+    provider = session.dataset.provider
+    cutoff_ts = int(revealed_base_candles[-1]['time'])
+    tf_sec = TIMEFRAME_SECONDS.get(tf, 900)
+    base_sec = TIMEFRAME_SECONDS.get(base_tf, 900)
+
+    def _slice_cached() -> list[dict]:
+        ds = BacktestDataset.objects.filter(
+            user=session.user,
+            provider=provider,
+            symbol=session.symbol,
+            timeframe=tf,
+        ).order_by('-candles_count', '-created_at').first()
+        if ds is None:
+            return []
+        rows = BacktestCandle.objects.filter(dataset=ds, time__lte=cutoff_ts).order_by('time')
+        return [
+            {
+                'time': int(c.time),
+                'open': float(c.open),
+                'high': float(c.high),
+                'low': float(c.low),
+                'close': float(c.close),
+                'volume': float(c.volume),
+            }
+            for c in rows
+        ]
+
+    cached = _slice_cached()
+    source = 'mtf_cache'
+    covers_cursor = bool(cached) and (cutoff_ts - cached[-1]['time']) <= max(tf_sec, base_sec) * 2
+
+    if provider != 'CSV' and allow_fetch and (len(cached) < 120 or not covers_cursor):
+        end_dt_str = datetime.fromtimestamp(cutoff_ts, tz=dt_timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+        try:
+            fetch_count = max(250, min(1000, int(target_bars or 500)))
+            if provider == 'BINANCE':
+                _, fetched = fetch_binance_candles(session.symbol, tf, limit=fetch_count, end_date=end_dt_str)
+            else:
+                _, fetched = fetch_twelve_data_candles(session.symbol, tf, outputsize=fetch_count, end_date=end_dt_str)
+            _upsert_mtf_dataset(session.user, provider, session.symbol, tf, fetched)
+            cached = _slice_cached()
+            source = 'mtf_fetched'
+        except MarketDataError:
+            pass
+
+    if cached and len(cached) >= max(5, len(revealed_base_candles) if tf_sec < base_sec else 1):
+        # Strictly stitch any newer revealed base bars into higher-TF tail so replay stays live without future leakage
+        if tf_sec > base_sec:
+            last_cached_ts = cached[-1]['time']
+            newer_base = [r for r in revealed_base_candles if int(r['time']) >= last_cached_ts]
+            if newer_base:
+                tail = aggregate_candles(newer_base, tf)
+                if tail:
+                    merged = [c for c in cached if c['time'] < tail[0]['time']]
+                    merged.extend(tail)
+                    return merged, source
+        return cached, source
+
+    if tf_sec > base_sec:
+        return aggregate_candles(revealed_base_candles, tf), 'aggregated'
+    return revealed_base_candles, 'base'

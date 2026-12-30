@@ -1,5 +1,11 @@
+from datetime import datetime, timedelta, timezone as dt_tz
 from decimal import Decimal
+import io
+import lzma
+import struct
+import tempfile
 from unittest.mock import MagicMock, patch
+import zipfile
 
 from django.contrib.auth.models import User
 from django.test import override_settings
@@ -8,7 +14,16 @@ from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import BacktestDataset, BacktestOrder, BacktestSession, BacktestTrade, Trade
+from .services.market_archive import (
+    ARCHIVE_TIMEFRAMES,
+    _decode_dukascopy_bi5,
+    _parse_binance_zip_bytes,
+    query_archive_candles,
+    sync_dukascopy_1m,
+    write_candles_to_archive,
+)
 from .services.market_data import (
+    MarketDataError,
     aggregate_candles,
     fetch_binance_candles,
     normalize_symbol_for_provider,
@@ -291,3 +306,294 @@ class BacktestReplayTests(APITestCase):
         self.assertEqual(mock_get.call_count, 2)
         self.assertEqual(len(candles), 1500)
         self.assertLess(candles[0]['time'], candles[-1]['time'])
+
+    @override_settings(TWELVE_DATA_API_KEY='test-key-td')
+    @patch('trades.services.market_data.requests.get')
+    def test_mtf_switch_fetches_caches_and_prevents_future_leakage(self, mock_get):
+        base_values = [
+            {'datetime': f'2026-12-10 {9 + i // 4:02d}:{(i % 4) * 15:02d}:00', 'open': '1.06800', 'high': '1.06900', 'low': '1.06750', 'close': '1.06850', 'volume': '0'}
+            for i in range(8)
+        ]
+        # 180 hourly bars ending at 2026-12-10 09:00:00 + 1 sneaky future bar at 15:00:00
+        from datetime import datetime, timedelta, timezone as dt_tz
+        end_dt = datetime(2026, 12, 10, 9, 0, tzinfo=dt_tz.utc)
+        h1_values = [
+            {
+                'datetime': (end_dt - timedelta(hours=179 - i)).strftime('%Y-%m-%d %H:%M:%S'),
+                'open': '1.06800',
+                'high': '1.06950',
+                'low': '1.06700',
+                'close': '1.06860',
+                'volume': '0',
+            }
+            for i in range(180)
+        ] + [
+            {'datetime': '2026-12-10 15:00:00', 'open': '1.09000', 'high': '1.09500', 'low': '1.08900', 'close': '1.09400', 'volume': '0'}
+        ]
+        m5_values = [
+            {
+                'datetime': (end_dt - timedelta(minutes=5 * (149 - i))).strftime('%Y-%m-%d %H:%M:%S'),
+                'open': '1.06800',
+                'high': '1.06850',
+                'low': '1.06780',
+                'close': '1.06820',
+                'volume': '0',
+            }
+            for i in range(150)
+        ]
+        r_base = MagicMock(status_code=200)
+        r_base.json.return_value = {'status': 'ok', 'values': base_values}
+        r_h1 = MagicMock(status_code=200)
+        r_h1.json.return_value = {'status': 'ok', 'values': h1_values}
+        r_m5 = MagicMock(status_code=200)
+        r_m5.json.return_value = {'status': 'ok', 'values': m5_values}
+        mock_get.side_effect = [r_base, r_h1, r_m5]
+
+        ds = self.client.post(
+            '/api/v1/backtest/datasets/fetch/',
+            {'symbol': 'EUR/USD', 'timeframe': '15min', 'outputsize': 50},
+            format='json',
+        )
+        sess = self.client.post(
+            '/api/v1/backtest/sessions/',
+            {'dataset_id': ds.data['dataset']['id'], 'cursor_index': 2},  # 2026-12-10 09:30 UTC
+            format='json',
+        )
+        sid = sess.data['session']['id']
+        cutoff_ts = sess.data['current_candle']['time']
+
+        # First 1H switch fetches 180 historical bars and strictly excludes the 15:00 future bar
+        st_h1 = self.client.get(f'/api/v1/backtest/sessions/{sid}/state/?display_tf=1h&fetch_mtf=1')
+        self.assertEqual(st_h1.status_code, status.HTTP_200_OK)
+        self.assertEqual(st_h1.data['chart_source'], 'mtf_fetched')
+        self.assertEqual(len(st_h1.data['candles']), 180)
+        self.assertLessEqual(max(c['time'] for c in st_h1.data['candles']), cutoff_ts)
+
+        # Second identical 1H call hits DB cache (zero extra API call!)
+        st_h1_cached = self.client.get(f'/api/v1/backtest/sessions/{sid}/state/?display_tf=1h&fetch_mtf=1')
+        self.assertEqual(st_h1_cached.data['chart_source'], 'mtf_cache')
+        self.assertEqual(mock_get.call_count, 2)
+
+        # Switching DOWN to 5m on a 15m session ALSO returns full 5m bars!
+        st_m5 = self.client.get(f'/api/v1/backtest/sessions/{sid}/state/?display_tf=5min&fetch_mtf=1')
+        self.assertEqual(st_m5.status_code, status.HTTP_200_OK)
+        self.assertEqual(st_m5.data['chart_source'], 'mtf_fetched')
+        self.assertEqual(len(st_m5.data['candles']), 150)
+        self.assertLessEqual(max(c['time'] for c in st_m5.data['candles']), cutoff_ts)
+
+        # Backward pagination on MTF (1h) extends the 1h cache WITHOUT shifting the 15m base cursor!
+        older_h1 = [
+            {
+                'datetime': (end_dt - timedelta(hours=180 + (19 - i))).strftime('%Y-%m-%d %H:%M:%S'),
+                'open': '1.06600',
+                'high': '1.06750',
+                'low': '1.06550',
+                'close': '1.06700',
+                'volume': '0',
+            }
+            for i in range(20)
+        ]
+        r_h1_more = MagicMock(status_code=200)
+        r_h1_more.json.return_value = {'status': 'ok', 'values': older_h1}
+        mock_get.side_effect = [r_h1_more]
+
+        more_h1 = self.client.post(
+            f'/api/v1/backtest/sessions/{sid}/load-more/',
+            {'count': 100, 'display_tf': '1h', 'target_tf': '1h'},
+            format='json',
+        )
+        self.assertEqual(more_h1.status_code, status.HTTP_200_OK)
+        self.assertEqual(more_h1.data['added_candles'], 20)
+        self.assertTrue(more_h1.data['has_more_left'])
+        self.assertEqual(more_h1.data['cursor_index'], 2)
+        self.assertEqual(len(more_h1.data['candles']), 200)
+
+    def test_archive_decoders_bi5_and_binance_zip_ms_us(self):
+        # Dukascopy LZMA `.bi5` synthetic 20-byte big-endian ticks (`>IIIff`)
+        hour_ts = int(datetime(2026, 12, 22, 10, 0, tzinfo=dt_tz.utc).timestamp())
+        raw_ticks = b''.join([
+            struct.pack('>IIIff', 10_000, 110020, 110000, 1.5, 2.0),   # 10:00:10 mid=1.10010 vol=3.5
+            struct.pack('>IIIff', 25_000, 110060, 110040, 1.0, 1.0),   # 10:00:25 mid=1.10050 vol=2.0
+            struct.pack('>IIIff', 75_000, 110040, 110020, 0.5, 0.5),   # 10:01:15 mid=1.10030 vol=1.0
+        ])
+        bars = _decode_dukascopy_bi5(lzma.compress(raw_ticks), hour_ts, 100000.0)
+        self.assertEqual(len(bars), 2)
+        self.assertEqual(bars[0]['time'], hour_ts)
+        self.assertAlmostEqual(bars[0]['open'], 1.10010, places=5)
+        self.assertAlmostEqual(bars[0]['high'], 1.10050, places=5)
+        self.assertAlmostEqual(bars[0]['low'], 1.10010, places=5)
+        self.assertAlmostEqual(bars[0]['close'], 1.10050, places=5)
+        self.assertAlmostEqual(bars[0]['volume'], 5.5, places=3)
+        self.assertEqual(bars[1]['time'], hour_ts + 60)
+        self.assertAlmostEqual(bars[1]['close'], 1.10030, places=5)
+
+        # Binance Vision ZIP CSV with both millisecond and microsecond timestamps
+        ts_a = int(datetime(2026, 12, 22, 10, 0, tzinfo=dt_tz.utc).timestamp())
+        ts_b = ts_a + 60
+        csv_body = (
+            f'{ts_a * 1000},90000,90100,89900,90050,12.5\n'
+            f'{ts_b * 1_000_000},90050,90200,90000,90150,8.0\n'
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr('BTCUSDT-1m-2026-12.csv', csv_body)
+        parsed = _parse_binance_zip_bytes(buf.getvalue(), ts_a - 60, ts_b + 60)
+        self.assertEqual([r['time'] for r in parsed], [ts_a, ts_b])
+        self.assertEqual(parsed[1]['close'], 90150.0)
+
+        # Dukascopy HTTP 429 raises explicit rate-limit MarketDataError (never silent empty data)
+        resp_429 = MagicMock(status_code=429, content=b'{"error": "Too Many Requests"}')
+        with patch('trades.services.market_archive.requests.get', return_value=resp_429):
+            with self.assertRaisesMessage(MarketDataError, '429'):
+                sync_dukascopy_1m('EUR/USD', '2025-11-18', '2025-11-18')
+
+    def test_archive_duckdb_rollups_forming_candle_1m_fill_jump_and_load_more(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with override_settings(MARKET_ARCHIVE_DIR=tmpdir):
+                # Build 8 hours of 1m bars across 2026-12-21 00:00..07:59 UTC (Monday)
+                start_dt = datetime(2026, 12, 21, 0, 0, tzinfo=dt_tz.utc)
+                rows = []
+                for m in range(480):
+                    t = int((start_dt + timedelta(minutes=m)).timestamp())
+                    base = 1.10000
+                    lo = 1.09980
+                    hi = 1.10050
+                    c = 1.10020
+                    # Inside the second 4h bar (04:00..07:59), minute 04:30 spikes DOWN through SL (1.09850)
+                    # even though the 4h candle closes bullish at 1.10200!
+                    if m == 270:
+                        lo = 1.09750
+                        c = 1.09800
+                    elif m == 479:
+                        hi = 1.10250
+                        c = 1.10200
+                    rows.append({'time': t, 'open': base, 'high': hi, 'low': lo, 'close': c, 'volume': 10.0})
+
+                meta = write_candles_to_archive('EUR/USD', rows, source='DUKASCOPY', base_tf='1min')
+                self.assertEqual(meta['available_timeframes'], list(ARCHIVE_TIMEFRAMES))
+                self.assertEqual(meta['counts']['1min'], 480)
+                self.assertEqual(meta['counts']['4h'], 2)
+                self.assertEqual(meta['counts']['1week'], 1)
+
+                # Verify Monday 00:00 UTC alignment on 1week bucket
+                wk, wk_more = query_archive_candles('EUR/USD', '1week', limit=10)
+                self.assertEqual(len(wk), 1)
+                self.assertFalse(wk_more)
+                self.assertEqual(wk[0]['time'], int(start_dt.timestamp()))
+
+                # Forming 4h candle stitch at 05:00 UTC must NOT include 07:59 spike!
+                t_0500 = int((start_dt + timedelta(hours=5)).timestamp())
+                stitched, has_more = query_archive_candles(
+                    'EUR/USD', '4h', end_time=t_0500, limit=10, include_forming_from_base=True,
+                )
+                self.assertEqual(len(stitched), 2)
+                self.assertFalse(has_more)
+                self.assertAlmostEqual(stitched[-1]['high'], 1.10050, places=5)
+                self.assertAlmostEqual(stitched[-1]['low'], 1.09750, places=5)
+
+                # List archive API
+                arc_list = self.client.get('/api/v1/backtest/archive/')
+                self.assertEqual(arc_list.status_code, status.HTTP_200_OK)
+                self.assertEqual(len(arc_list.data['archives']), 1)
+
+                # Create ARCHIVE session starting at 03:59 UTC (end of first 4h bar)
+                create_resp = self.client.post(
+                    '/api/v1/backtest/sessions/',
+                    {
+                        'archive_symbol': 'EUR/USD',
+                        'timeframe': '4h',
+                        'starting_balance': 10000,
+                        'spread_pips': 0,
+                        'commission_per_lot': 0,
+                    },
+                    format='json',
+                )
+                self.assertEqual(create_resp.status_code, status.HTTP_201_CREATED)
+                sid = create_resp.data['session']['id']
+                self.assertEqual(create_resp.data['session']['dataset_provider'], 'ARCHIVE')
+                self.assertEqual(create_resp.data['chart_source'], 'archive')
+
+                # Jump to 03:59 UTC right before the 04:00 4h bar
+                t_0359 = int((start_dt + timedelta(minutes=239)).timestamp())
+                j_init = self.client.post(
+                    f'/api/v1/backtest/sessions/{sid}/jump/',
+                    {'target_time': t_0359, 'display_tf': '4h'},
+                    format='json',
+                )
+                self.assertEqual(j_init.status_code, status.HTTP_200_OK)
+                self.assertEqual(j_init.data['current_time'], t_0359)
+
+                # Place BUY MARKET with SL=1.09850, TP=1.10220
+                ord_resp = self.client.post(
+                    f'/api/v1/backtest/sessions/{sid}/orders/',
+                    {'side': 'BUY', 'order_type': 'MARKET', 'risk_pct': 1.0, 'stop_loss': 1.09850, 'take_profit': 1.10220, 'display_tf': '4h'},
+                    format='json',
+                )
+                self.assertEqual(ord_resp.status_code, status.HTTP_201_CREATED)
+                self.assertEqual(len(ord_resp.data['open_orders']), 1)
+
+                # Advance 1 step on 4h -> simulates all 1m bars -> minute 270 hits SL BEFORE minute 479 hits TP!
+                adv = self.client.post(
+                    f'/api/v1/backtest/sessions/{sid}/advance/',
+                    {'steps': 1, 'display_tf': '4h'},
+                    format='json',
+                )
+                self.assertEqual(adv.status_code, status.HTTP_200_OK)
+                self.assertEqual(len(adv.data['open_orders']), 0)
+                self.assertEqual(len(adv.data['trades']), 1)
+                self.assertEqual(adv.data['trades'][0]['close_reason'], 'SL')
+                self.assertLess(adv.data['analytics']['current_balance'], 10000.0)
+
+                # Jump backward to 03:59 restores balance and open order cleanly
+                rew = self.client.post(
+                    f'/api/v1/backtest/sessions/{sid}/jump/',
+                    {'target_time': t_0359, 'display_tf': '4h'},
+                    format='json',
+                )
+                self.assertEqual(rew.status_code, status.HTTP_200_OK)
+                self.assertEqual(len(rew.data['trades']), 0)
+                self.assertEqual(len(rew.data['open_orders']), 1)
+                self.assertAlmostEqual(rew.data['analytics']['current_balance'], 10000.0, places=2)
+
+                # Load-more on ARCHIVE returns lightweight `prepended_candles`
+                more = self.client.post(
+                    f'/api/v1/backtest/sessions/{sid}/load-more/',
+                    {'target_tf': '1min', 'before_time': t_0359, 'count': 100},
+                    format='json',
+                )
+                self.assertEqual(more.status_code, status.HTTP_200_OK)
+                self.assertNotIn('session', more.data)
+                self.assertEqual(more.data['loaded_timeframe'], '1min')
+                self.assertEqual(len(more.data['prepended_candles']), 100)
+                self.assertTrue(more.data['has_more_left'])
+                self.assertLess(more.data['prepended_candles'][-1]['time'], t_0359)
+
+                # CSV upload with save_to_archive=true writes Parquet rollups directly
+                csv_up = self.client.post(
+                    '/api/v1/backtest/datasets/upload-csv/',
+                    {
+                        'symbol': 'GBP/USD',
+                        'timeframe': '15min',
+                        'content': self._sample_csv(),
+                        'save_to_archive': 'true',
+                    },
+                    format='json',
+                )
+                self.assertEqual(csv_up.status_code, status.HTTP_201_CREATED)
+                self.assertEqual(csv_up.data['provider'], 'ARCHIVE')
+
+                # Dukascopy web sync > 180 days is rejected cleanly
+                cap = self.client.post(
+                    '/api/v1/backtest/archive/sync/',
+                    {'symbol': 'EUR/USD', 'source': 'DUKASCOPY', 'start_date': '2025-01-01', 'end_date': '2026-01-01'},
+                    format='json',
+                )
+                self.assertEqual(cap.status_code, status.HTTP_400_BAD_REQUEST)
+
+                # Cross-user isolation on ARCHIVE session
+                self._auth(self.user_b)
+                self.assertEqual(self.client.get(f'/api/v1/backtest/sessions/{sid}/state/').status_code, status.HTTP_404_NOT_FOUND)
+                self.assertEqual(
+                    self.client.post(f'/api/v1/backtest/sessions/{sid}/jump/', {'target_time': t_0359}, format='json').status_code,
+                    status.HTTP_404_NOT_FOUND,
+                )

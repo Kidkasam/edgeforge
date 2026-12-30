@@ -31,12 +31,15 @@ from .api.auth import (
     VerifyResetCodeAPIView,
 )
 from .api.backtest import (
+    BacktestArchiveListView,
+    BacktestArchiveSyncView,
     BacktestDatasetDetailView,
     BacktestDatasetFetchView,
     BacktestDatasetListView,
     BacktestDatasetUploadCsvView,
     BacktestSessionAdvanceView,
     BacktestSessionDetailView,
+    BacktestSessionJumpView,
     BacktestSessionListCreateView,
     BacktestSessionLoadMoreView,
     BacktestSessionOrderCloseView,
@@ -108,6 +111,8 @@ urlpatterns = [
     path('user/', UserView.as_view(), name='user-profile'),
     path('user/export/', UserExportAPIView.as_view(), name='user-export'),
     # FX Replay Backtesting (isolated from live Trade / PropRiskGuard)
+    path('backtest/archive/', BacktestArchiveListView.as_view(), name='backtest-archive-list'),
+    path('backtest/archive/sync/', BacktestArchiveSyncView.as_view(), name='backtest-archive-sync'),
     path('backtest/symbols/', BacktestSymbolSearchView.as_view(), name='backtest-symbols'),
     path('backtest/datasets/', BacktestDatasetListView.as_view(), name='backtest-datasets'),
     path('backtest/datasets/<int:pk>/', BacktestDatasetDetailView.as_view(), name='backtest-dataset-detail'),
@@ -116,6 +121,7 @@ urlpatterns = [
     path('backtest/sessions/', BacktestSessionListCreateView.as_view(), name='backtest-sessions'),
     path('backtest/sessions/<int:pk>/', BacktestSessionDetailView.as_view(), name='backtest-session-detail'),
     path('backtest/sessions/<int:pk>/state/', BacktestSessionStateView.as_view(), name='backtest-session-state'),
+    path('backtest/sessions/<int:pk>/jump/', BacktestSessionJumpView.as_view(), name='backtest-session-jump'),
     path('backtest/sessions/<int:pk>/load-more/', BacktestSessionLoadMoreView.as_view(), name='backtest-session-load-more'),
     path('backtest/sessions/<int:pk>/advance/', BacktestSessionAdvanceView.as_view(), name='backtest-session-advance'),
     path('backtest/sessions/<int:pk>/rewind/', BacktestSessionRewindView.as_view(), name='backtest-session-rewind'),

@@ -10,6 +10,7 @@ import {
     type IPriceLine,
     type ISeriesApi,
     type ISeriesMarkersPluginApi,
+    type LogicalRange,
     type SeriesMarker,
     type Time,
 } from 'lightweight-charts';
@@ -27,6 +28,7 @@ export interface BacktestIndicatorsConfig {
 
 interface BacktestChartProps {
     candles: BacktestCandlePoint[];
+    symbol?: string;
     openOrders?: BacktestOrder[];
     pendingOrders?: BacktestOrder[];
     trades?: BacktestTrade[];
@@ -38,6 +40,31 @@ interface BacktestChartProps {
     resetSignal?: number;
     compact?: boolean;
     testId?: string;
+    viewKey?: string;
+    onRequestMoreHistory?: () => void;
+    isLoadingMore?: boolean;
+    hasMoreLeft?: boolean;
+}
+
+function getPriceFormat(symbol?: string): { type: 'price'; precision: number; minMove: number } {
+    const sym = (symbol || '').toUpperCase();
+    if (sym.includes('JPY') || sym.includes('XAU') || sym.includes('XAG')) {
+        return { type: 'price', precision: 3, minMove: 0.001 };
+    }
+    if (
+        sym.includes('BTC') ||
+        sym.includes('ETH') ||
+        sym.includes('SOL') ||
+        sym.includes('SPY') ||
+        sym.includes('QQQ') ||
+        sym.includes('NAS') ||
+        sym.includes('US30') ||
+        sym.includes('SPX') ||
+        sym.includes('NDX')
+    ) {
+        return { type: 'price', precision: 2, minMove: 0.01 };
+    }
+    return { type: 'price', precision: 5, minMove: 0.00001 };
 }
 
 const DEFAULT_INDICATORS: BacktestIndicatorsConfig = {
@@ -84,6 +111,7 @@ function snapTimeToCandle(candles: BacktestCandlePoint[], ts: number): number | 
 
 export default function BacktestChart({
     candles,
+    symbol,
     openOrders = [],
     pendingOrders = [],
     trades = [],
@@ -95,6 +123,10 @@ export default function BacktestChart({
     resetSignal = 0,
     compact = false,
     testId = 'backtest-chart-canvas',
+    viewKey = '',
+    onRequestMoreHistory,
+    isLoadingMore = false,
+    hasMoreLeft = false,
 }: BacktestChartProps) {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const chartRef = useRef<IChartApi | null>(null);
@@ -106,8 +138,16 @@ export default function BacktestChart({
     const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
     const priceLinesRef = useRef<IPriceLine[]>([]);
     const prevLengthRef = useRef<number>(0);
+    const prevViewKeyRef = useRef<string>(viewKey);
+    const prevFirstTimeRef = useRef<number | null>(null);
+    const prevRangeRef = useRef<LogicalRange | null>(null);
+    const mountedAtRef = useRef<number>(0);
+    const autoLoadCooldownRef = useRef<number>(0);
     const drawingModeRef = useRef<'none' | 'hline'>(drawingMode);
     const onAddLineRef = useRef<((price: number) => void) | undefined>(onAddHorizontalLine);
+    const onRequestMoreRef = useRef<(() => void) | undefined>(onRequestMoreHistory);
+    const isLoadingMoreRef = useRef<boolean>(isLoadingMore);
+    const hasMoreLeftRef = useRef<boolean>(hasMoreLeft);
     const { theme } = useTheme();
 
     useEffect(() => {
@@ -119,6 +159,18 @@ export default function BacktestChart({
     }, [onAddHorizontalLine]);
 
     useEffect(() => {
+        onRequestMoreRef.current = onRequestMoreHistory;
+    }, [onRequestMoreHistory]);
+
+    useEffect(() => {
+        isLoadingMoreRef.current = isLoadingMore;
+    }, [isLoadingMore]);
+
+    useEffect(() => {
+        hasMoreLeftRef.current = hasMoreLeft;
+    }, [hasMoreLeft]);
+
+    useEffect(() => {
         const container = containerRef.current;
         if (!container) return undefined;
 
@@ -128,35 +180,39 @@ export default function BacktestChart({
             width: container.clientWidth || 720,
             height: container.clientHeight || fallbackHeight,
             layout: {
-                background: { color: isLight ? '#ffffff' : '#0f111a' },
-                textColor: isLight ? '#475569' : '#94a3b8',
+                background: { color: isLight ? '#ffffff' : '#111317' },
+                textColor: isLight ? '#475569' : '#a1a7b3',
             },
             grid: {
-                vertLines: { color: isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(148, 163, 184, 0.08)' },
-                horzLines: { color: isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(148, 163, 184, 0.08)' },
+                vertLines: { color: isLight ? 'rgba(15, 23, 42, 0.05)' : 'rgba(255, 255, 255, 0.05)' },
+                horzLines: { color: isLight ? 'rgba(15, 23, 42, 0.05)' : 'rgba(255, 255, 255, 0.05)' },
             },
             crosshair: {
-                vertLine: { color: 'rgba(99, 102, 241, 0.5)' },
-                horzLine: { color: 'rgba(99, 102, 241, 0.5)' },
+                vertLine: { color: 'rgba(37, 99, 235, 0.45)' },
+                horzLine: { color: 'rgba(37, 99, 235, 0.45)' },
             },
-            rightPriceScale: { borderColor: isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(148, 163, 184, 0.2)' },
+            rightPriceScale: { borderColor: isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(148, 163, 184, 0.2)', autoScale: true },
             timeScale: {
                 borderColor: isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(148, 163, 184, 0.2)',
                 timeVisible: true,
                 secondsVisible: false,
+                rightOffset: 6,
             },
         });
 
+        const priceFormat = getPriceFormat(symbol);
         let mainSeries: ISeriesApi<'Candlestick' | 'Bar' | 'Line'>;
         if (chartType === 'bars') {
             mainSeries = chart.addSeries(BarSeries, {
                 upColor: '#10b981',
                 downColor: '#f43f5e',
+                priceFormat,
             });
         } else if (chartType === 'line') {
             mainSeries = chart.addSeries(LineSeries, {
-                color: '#6366f1',
+                color: '#2563eb',
                 lineWidth: 2,
+                priceFormat,
             });
         } else {
             mainSeries = chart.addSeries(CandlestickSeries, {
@@ -166,31 +222,34 @@ export default function BacktestChart({
                 borderDownColor: '#f43f5e',
                 wickUpColor: '#10b981',
                 wickDownColor: '#f43f5e',
+                priceFormat,
             });
         }
 
         const volumeSeries = chart.addSeries(HistogramSeries, {
             priceFormat: { type: 'volume' },
             priceScaleId: '',
+            lastValueVisible: false,
+            priceLineVisible: false,
         });
         volumeSeries.priceScale().applyOptions({
             scaleMargins: { top: 0.78, bottom: 0 },
         });
 
         const ema20Series = chart.addSeries(LineSeries, {
-            color: '#06b6d4',
+            color: '#60a5fa',
             lineWidth: 1,
             priceLineVisible: false,
             lastValueVisible: false,
         });
         const ema50Series = chart.addSeries(LineSeries, {
-            color: '#818cf8',
+            color: '#94a3b8',
             lineWidth: 1,
             priceLineVisible: false,
             lastValueVisible: false,
         });
         const ema200Series = chart.addSeries(LineSeries, {
-            color: '#f59e0b',
+            color: '#d97706',
             lineWidth: 2,
             priceLineVisible: false,
             lastValueVisible: false,
@@ -206,6 +265,20 @@ export default function BacktestChart({
             }
         });
 
+        mountedAtRef.current = Date.now();
+        chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+            prevRangeRef.current = range;
+            if (!range) return;
+            if (!hasMoreLeftRef.current || isLoadingMoreRef.current) return;
+            if (prevLengthRef.current < 15) return;
+            if (Date.now() - mountedAtRef.current < 900) return;
+            if (Date.now() < autoLoadCooldownRef.current) return;
+            if (range.from < 20) {
+                autoLoadCooldownRef.current = Date.now() + 4500;
+                onRequestMoreRef.current?.();
+            }
+        });
+
         chartRef.current = chart;
         mainSeriesRef.current = mainSeries;
         volumeSeriesRef.current = volumeSeries;
@@ -214,6 +287,7 @@ export default function BacktestChart({
         ema200SeriesRef.current = ema200Series;
         markersPluginRef.current = markersPlugin;
         prevLengthRef.current = 0;
+        prevFirstTimeRef.current = null;
 
         const applySize = () => {
             if (containerRef.current && chartRef.current) {
@@ -244,7 +318,7 @@ export default function BacktestChart({
             ema50SeriesRef.current = null;
             ema200SeriesRef.current = null;
         };
-    }, [theme, chartType, compact]);
+    }, [theme, chartType, compact, symbol]);
 
     useEffect(() => {
         const series = mainSeriesRef.current;
@@ -267,15 +341,37 @@ export default function BacktestChart({
             );
         }
 
-        if (prevLengthRef.current === 0 || Math.abs(candles.length - prevLengthRef.current) > 25) {
+        const firstTime = candles.length ? candles[0].time : null;
+        const viewChanged = prevViewKeyRef.current !== viewKey;
+        const prepended =
+            !viewChanged &&
+            prevLengthRef.current > 0 &&
+            candles.length > prevLengthRef.current &&
+            prevFirstTimeRef.current !== null &&
+            firstTime !== null &&
+            firstTime < prevFirstTimeRef.current;
+
+        if (viewChanged || prevLengthRef.current === 0) {
             chart.timeScale().fitContent();
+        } else if (prepended) {
+            const addedCount = candles.length - prevLengthRef.current;
+            const prevRange = prevRangeRef.current;
+            if (prevRange) {
+                chart.timeScale().setVisibleLogicalRange({
+                    from: prevRange.from + addedCount,
+                    to: prevRange.to + addedCount,
+                });
+            }
         }
         prevLengthRef.current = candles.length;
-    }, [candles, theme, chartType]);
+        prevFirstTimeRef.current = firstTime;
+        prevViewKeyRef.current = viewKey;
+    }, [candles, theme, chartType, viewKey]);
 
     useEffect(() => {
+        const hasRealVolume = candles.some((c) => Number(c.volume) > 0);
         volumeSeriesRef.current?.setData(
-            indicators.volume
+            indicators.volume && hasRealVolume
                 ? candles.map((c) => ({
                     time: c.time as Time,
                     value: c.volume,
@@ -349,7 +445,7 @@ export default function BacktestChart({
         for (const o of openOrders) {
             created.push(series.createPriceLine({
                 price: Number(o.entry_price),
-                color: '#6366f1',
+                color: '#2563eb',
                 lineWidth: 2,
                 lineStyle: 0,
                 title: `${o.side} ${Number(o.lot_size)}`,
@@ -387,7 +483,7 @@ export default function BacktestChart({
         for (const price of horizontalLines) {
             created.push(series.createPriceLine({
                 price: Number(price),
-                color: '#22d3ee',
+                color: '#60a5fa',
                 lineWidth: 1,
                 lineStyle: 2,
                 title: 'S/R',

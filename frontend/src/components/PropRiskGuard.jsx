@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Shield, AlertTriangle, CheckCircle2, SlidersHorizontal } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, SlidersHorizontal } from 'lucide-react';
 import { useAccount } from '../hooks/useAccount';
 import { usePropRisk } from '../features/prop-risk/hooks/usePropRisk';
 import { useAccountsList } from '../features/accounts/hooks/useAccounts';
@@ -54,323 +54,160 @@ export default function PropRiskGuard({ accountName = '', riskOverride = null })
     const todayPnl = Number(metrics.today_pnl || 0);
     const currentEquity = Number(metrics.current_equity || 0);
     const dailyLimit = Number(metrics.daily_loss_limit || 2500);
+    const dailyPct = Math.min(100, Math.max(0, Number(metrics.daily_loss_percent || 0)));
     const maxDrawdownLimit = Number(metrics.max_drawdown_limit || 5000);
+    const maxDdPct = Math.min(100, Math.max(0, Number(metrics.max_drawdown_percent || 0)));
     const profitTarget = Number(metrics.profit_target || 5000);
+    const targetPct = Math.min(100, Math.max(0, Number(metrics.profit_target_progress || 0)));
     const maxDrawdown = Number(metrics.max_drawdown || 0);
+    const hasExtraRules =
+        Number(metrics.consistency_target_pct || 0) > 0 ||
+        Number(metrics.min_trading_days || 0) > 0 ||
+        metrics.max_lot_size != null;
+
+    const statusClass = isBreached ? 'text-neg' : isWarning ? 'text-amber' : 'text-pos';
 
     return (
         <>
-            <div
-                className="prop-risk-guard-card glass-card"
-                style={{
-                    background: 'linear-gradient(135deg, var(--surface-50) 0%, rgba(99, 102, 241, 0.04) 100%)',
-                    border: isBreached
-                        ? '1px solid rgba(244, 63, 94, 0.5)'
-                        : isWarning
-                            ? '1px solid rgba(245, 158, 11, 0.4)'
-                            : '1px solid var(--border-bright)',
-                    padding: '1.25rem 1.5rem',
-                    borderRadius: 'var(--radius-xl)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '1rem',
-                    position: 'relative',
-                    overflow: 'hidden',
-                }}
-            >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                        <div
-                            style={{
-                                width: '36px',
-                                height: '36px',
-                                borderRadius: 'var(--radius-sm)',
-                                background: isBreached ? 'rgba(244, 63, 94, 0.15)' : 'rgba(99, 102, 241, 0.15)',
-                                border: `1px solid ${isBreached ? 'rgba(244, 63, 94, 0.3)' : 'rgba(99, 102, 241, 0.3)'}`,
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                color: isBreached ? 'var(--danger)' : 'var(--primary-light)',
-                            }}
-                        >
-                            <Shield size={18} />
+            <section className={`dash-panel prop-guard ${isBreached ? 'is-breached' : isWarning ? 'is-warning' : ''}`}>
+                <div className="prop-guard-header">
+                    <div>
+                        <div className="prop-guard-title-row">
+                            <h2 className="dash-box-title">Risk Limits</h2>
+                            <span className="prop-guard-scope">
+                                · {accountName || metrics.account_name || 'All Accounts'}
+                            </span>
                         </div>
-                        <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                                <h3 style={{ fontSize: '1rem', fontWeight: '800', color: 'var(--text-primary)', margin: 0 }}>
-                                    Prop Firm Risk & Drawdown Guard
-                                </h3>
-                                <span
-                                    style={{
-                                        fontSize: '0.66rem',
-                                        fontWeight: '800',
-                                        padding: '0.15rem 0.45rem',
-                                        borderRadius: '4px',
-                                        background: 'rgba(168, 85, 247, 0.15)',
-                                        color: '#c084fc',
-                                        border: '1px solid rgba(168, 85, 247, 0.25)',
-                                        textTransform: 'uppercase',
-                                    }}
-                                >
-                                    {accountName || metrics.account_name || 'Institutional Rule Engine'}
-                                </span>
-                            </div>
-                            <p style={{ fontSize: '0.74rem', color: 'var(--text-muted)', margin: 0 }}>
-                                Server-verified compliance for Daily Loss ({metrics.timezone || 'America/New_York'}, {String(metrics.rollover_hour ?? 17).padStart(2, '0')}:00 rollover), {metrics.drawdown_mode === 'STATIC' ? 'Static' : 'Trailing'} Drawdown & Target Progression
-                            </p>
-                        </div>
+                        <p className="dash-box-subtitle">
+                            {metrics.timezone || 'America/New_York'}, {String(metrics.rollover_hour ?? 17).padStart(2, '0')}:00 rollover ·{' '}
+                            {metrics.drawdown_mode === 'STATIC' ? 'Static' : 'Trailing'} drawdown
+                        </p>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <div className="prop-guard-actions">
+                        <span className={`prop-guard-status ${statusClass}`}>
+                            {isBreached ? (
+                                <>
+                                    <AlertTriangle size={13} />
+                                    <span>{metrics.is_daily_limit_breached ? 'Daily Limit Breached' : 'Max Drawdown Breached'}</span>
+                                </>
+                            ) : isWarning ? (
+                                <>
+                                    <AlertTriangle size={13} />
+                                    <span>Drawdown Caution</span>
+                                </>
+                            ) : (
+                                <>
+                                    <CheckCircle2 size={13} />
+                                    <span>100% Rule Compliant</span>
+                                </>
+                            )}
+                        </span>
                         {activeAccountObj && (
                             <button
                                 type="button"
                                 onClick={() => setIsRuleModalOpen(true)}
-                                className="btn btn-glass"
-                                style={{ padding: '0.35rem 0.75rem', fontSize: '0.74rem', gap: '0.35rem' }}
-                                title="Configure account drawdown & profit target limits"
+                                className="btn btn-glass prop-guard-rules-btn"
+                                title="Configure account drawdown and profit target limits"
                             >
                                 <SlidersHorizontal size={12} />
                                 <span>Rules</span>
                             </button>
                         )}
-                        <span
-                            style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '0.4rem',
-                                padding: '0.25rem 0.65rem',
-                                borderRadius: 'var(--radius-sm)',
-                                fontSize: '0.72rem',
-                                fontWeight: '800',
-                                letterSpacing: '0.04em',
-                                textTransform: 'uppercase',
-                                background: isBreached
-                                    ? 'rgba(244, 63, 94, 0.15)'
-                                    : isWarning
-                                        ? 'rgba(245, 158, 11, 0.15)'
-                                        : 'rgba(16, 185, 129, 0.12)',
-                                color: isBreached ? 'var(--danger)' : isWarning ? 'var(--warning)' : 'var(--success)',
-                                border: `1px solid ${isBreached ? 'rgba(244, 63, 94, 0.3)' : isWarning ? 'rgba(245, 158, 11, 0.3)' : 'rgba(16, 185, 129, 0.25)'}`,
-                            }}
-                        >
-                            {isBreached ? (
-                                <>
-                                    <AlertTriangle size={12} />
-                                    <span>{metrics.is_daily_limit_breached ? 'Daily Limit Breached' : 'Max Drawdown Breached'}</span>
-                                </>
-                            ) : isWarning ? (
-                                <>
-                                    <AlertTriangle size={12} />
-                                    <span>Drawdown Caution</span>
-                                </>
-                            ) : (
-                                <>
-                                    <CheckCircle2 size={12} />
-                                    <span>100% Rule Compliant</span>
-                                </>
-                            )}
-                        </span>
                     </div>
                 </div>
 
-                <div
-                    style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                        gap: '1rem',
-                        marginTop: '0.25rem',
-                    }}
-                >
-                    <div
-                        style={{
-                            padding: '0.9rem 1.1rem',
-                            background: 'var(--surface-100)',
-                            border: '1px solid var(--border-color)',
-                            borderRadius: 'var(--radius-md)',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '0.45rem',
-                        }}
-                    >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <span style={{ fontSize: '0.7rem', fontWeight: '800', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                                Today's Loss Buffer
-                            </span>
-                            <span
-                                style={{
-                                    fontSize: '0.68rem',
-                                    fontWeight: '700',
-                                    color: todayPnl >= 0 ? 'var(--success)' : isWarning ? 'var(--danger)' : 'var(--warning)',
-                                    fontFamily: "'JetBrains Mono', monospace",
-                                }}
-                            >
-                                {todayPnl >= 0 ? `+${todayPnl.toFixed(2)}` : `-${Number(metrics.daily_loss_used || 0).toFixed(2)}`} Today
+                <div className="prop-guard-meters">
+                    <div className="prop-meter-block">
+                        <div className="prop-meter-top">
+                            <span className="prop-meter-label">Daily loss buffer</span>
+                            <span className={`prop-meter-delta font-tabular ${todayPnl >= 0 ? 'text-pos' : isWarning ? 'text-neg' : 'text-amber'}`}>
+                                {todayPnl >= 0 ? `+$${todayPnl.toFixed(2)}` : `-$${Number(metrics.daily_loss_used || 0).toFixed(2)}`} today
                             </span>
                         </div>
-
-                        <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.4rem' }}>
-                            <span style={{ fontSize: '1.25rem', fontWeight: '900', color: 'var(--text-primary)' }} className="font-tabular">
+                        <div className="prop-meter-values">
+                            <span className="prop-meter-big font-tabular">
                                 ${Number(metrics.daily_loss_remaining || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
-                            <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                                / ${dailyLimit.toLocaleString()} Max Limit
-                            </span>
+                            <span className="prop-meter-cap font-tabular">/ ${dailyLimit.toLocaleString()} limit</span>
                         </div>
-
-                        <div style={{ height: '6px', width: '100%', background: 'var(--surface-200)', borderRadius: '2px', overflow: 'hidden' }}>
+                        <div className="prop-bar-track">
                             <div
-                                style={{
-                                    height: '100%',
-                                    width: `${metrics.daily_loss_percent || 0}%`,
-                                    background: metrics.daily_loss_percent > 70 ? 'var(--danger)' : metrics.daily_loss_percent > 30 ? 'var(--warning)' : 'var(--success)',
-                                    borderRadius: '2px',
-                                    transition: 'width 0.4s ease',
-                                }}
+                                className={`prop-bar-fill ${dailyPct > 70 ? 'fill-neg' : dailyPct > 30 ? 'fill-amber' : 'fill-pos'}`}
+                                style={{ width: `${dailyPct}%` }}
                             />
                         </div>
-                        <span style={{ fontSize: '0.66rem', color: 'var(--text-secondary)' }}>
-                            {metrics.daily_loss_percent || 0}% daily allowance consumed ({metrics.today_trades_count || 0} trades today)
+                        <span className="prop-meter-foot">
+                            {dailyPct}% used · {metrics.today_trades_count || 0} trades today
                         </span>
                     </div>
 
-                    <div
-                        style={{
-                            padding: '0.9rem 1.1rem',
-                            background: 'var(--surface-100)',
-                            border: '1px solid var(--border-color)',
-                            borderRadius: 'var(--radius-md)',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '0.45rem',
-                        }}
-                    >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <span style={{ fontSize: '0.7rem', fontWeight: '800', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                                Max Overall Drawdown
-                            </span>
-                            <span
-                                style={{
-                                    fontSize: '0.68rem',
-                                    fontWeight: '700',
-                                    color: metrics.max_drawdown_percent > 60 ? 'var(--danger)' : 'var(--success)',
-                                    fontFamily: "'JetBrains Mono', monospace",
-                                }}
-                            >
-                                {maxDrawdown > 0 ? `-$${maxDrawdown.toFixed(2)}` : '$0.00'} Peak DD
+                    <div className="prop-meter-block">
+                        <div className="prop-meter-top">
+                            <span className="prop-meter-label">Max drawdown buffer</span>
+                            <span className={`prop-meter-delta font-tabular ${maxDdPct > 60 ? 'text-neg' : 'text-pos'}`}>
+                                {maxDrawdown > 0 ? `-$${maxDrawdown.toFixed(2)}` : '$0.00'} peak DD
                             </span>
                         </div>
-
-                        <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.4rem' }}>
-                            <span style={{ fontSize: '1.25rem', fontWeight: '900', color: 'var(--text-primary)' }} className="font-tabular">
+                        <div className="prop-meter-values">
+                            <span className="prop-meter-big font-tabular">
                                 ${Number(metrics.max_drawdown_remaining || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
-                            <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                                / ${maxDrawdownLimit.toLocaleString()} Buffer
-                            </span>
+                            <span className="prop-meter-cap font-tabular">/ ${maxDrawdownLimit.toLocaleString()} limit</span>
                         </div>
-
-                        <div style={{ height: '6px', width: '100%', background: 'var(--surface-200)', borderRadius: '2px', overflow: 'hidden' }}>
+                        <div className="prop-bar-track">
                             <div
-                                style={{
-                                    height: '100%',
-                                    width: `${metrics.max_drawdown_percent || 0}%`,
-                                    background: metrics.max_drawdown_percent > 70 ? 'var(--danger)' : 'var(--accent)',
-                                    borderRadius: '2px',
-                                    transition: 'width 0.4s ease',
-                                }}
+                                className={`prop-bar-fill ${maxDdPct > 70 ? 'fill-neg' : 'fill-primary'}`}
+                                style={{ width: `${maxDdPct}%` }}
                             />
                         </div>
-                        <span style={{ fontSize: '0.66rem', color: 'var(--text-secondary)' }}>
-                            {metrics.drawdown_mode === 'STATIC' ? 'Static balance floor' : `Trailing from peak equity $${Number(metrics.peak_equity || 0).toFixed(2)}`}
+                        <span className="prop-meter-foot font-tabular">
+                            {metrics.drawdown_mode === 'STATIC' ? 'Static balance floor' : `Peak equity $${Number(metrics.peak_equity || 0).toFixed(2)}`}
                         </span>
                     </div>
 
-                    <div
-                        style={{
-                            padding: '0.9rem 1.1rem',
-                            background: 'var(--surface-100)',
-                            border: '1px solid var(--border-color)',
-                            borderRadius: 'var(--radius-md)',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '0.45rem',
-                        }}
-                    >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <span style={{ fontSize: '0.7rem', fontWeight: '800', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                                Evaluation Target
-                            </span>
-                            <span
-                                style={{
-                                    fontSize: '0.68rem',
-                                    fontWeight: '700',
-                                    color: 'var(--primary-light)',
-                                    fontFamily: "'JetBrains Mono', monospace",
-                                }}
-                            >
-                                {metrics.profit_target_progress || 0}% Accomplished
-                            </span>
+                    <div className="prop-meter-block">
+                        <div className="prop-meter-top">
+                            <span className="prop-meter-label">Profit target</span>
+                            <span className="prop-meter-delta font-tabular">{targetPct}% complete</span>
                         </div>
-
-                        <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.4rem' }}>
-                            <span style={{ fontSize: '1.25rem', fontWeight: '900', color: currentEquity >= 0 ? 'var(--success)' : 'var(--danger)' }} className="font-tabular">
-                                {currentEquity >= 0 ? '+' : ''}${currentEquity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        <div className="prop-meter-values">
+                            <span className={`prop-meter-big font-tabular ${currentEquity >= 0 ? 'text-pos' : 'text-neg'}`}>
+                                {currentEquity >= 0 ? '+$' : '-$'}{Math.abs(currentEquity).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
-                            <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                                / ${profitTarget.toLocaleString()} Target
-                            </span>
+                            <span className="prop-meter-cap font-tabular">/ ${profitTarget.toLocaleString()} target</span>
                         </div>
-
-                        <div style={{ height: '6px', width: '100%', background: 'var(--surface-200)', borderRadius: '2px', overflow: 'hidden' }}>
-                            <div
-                                style={{
-                                    height: '100%',
-                                    width: `${metrics.profit_target_progress || 0}%`,
-                                    background: 'linear-gradient(90deg, var(--primary), var(--accent))',
-                                    borderRadius: '2px',
-                                    transition: 'width 0.4s ease',
-                                }}
-                            />
+                        <div className="prop-bar-track">
+                            <div className="prop-bar-fill fill-primary" style={{ width: `${targetPct}%` }} />
                         </div>
-                        <span style={{ fontSize: '0.66rem', color: 'var(--text-secondary)' }}>
-                            {(metrics.profit_target_progress || 0) >= 100
-                                ? 'Target achieved! Ready for funding phase.'
-                                : `$${Number(metrics.profit_target_remaining || 0).toFixed(2)} remaining to pass`}
+                        <span className="prop-meter-foot font-tabular">
+                            {targetPct >= 100
+                                ? 'Target reached'
+                                : `$${Number(metrics.profit_target_remaining || 0).toFixed(2)} remaining`}
                         </span>
                     </div>
                 </div>
 
-                {(Number(metrics.consistency_target_pct || 0) > 0 || Number(metrics.min_trading_days || 0) > 0 || metrics.max_lot_size != null) && (
-                    <div
-                        style={{
-                            display: 'flex',
-                            flexWrap: 'wrap',
-                            gap: '0.75rem',
-                            paddingTop: '0.6rem',
-                            borderTop: '1px solid var(--border-color)',
-                            fontSize: '0.74rem',
-                            color: 'var(--text-secondary)',
-                        }}
-                    >
+                {hasExtraRules && (
+                    <div className="prop-guard-extra font-tabular">
                         {Number(metrics.consistency_target_pct || 0) > 0 && (
-                            <span className="font-tabular" style={{ color: metrics.is_consistency_breached ? 'var(--warning)' : 'var(--text-secondary)', fontWeight: 700 }}>
-                                Consistency: best day {Number(metrics.best_day_pct_of_profit || 0).toFixed(1)}% / max {Number(metrics.consistency_target_pct || 0).toFixed(0)}%
+                            <span className={metrics.is_consistency_breached ? 'text-amber' : ''}>
+                                Consistency {Number(metrics.best_day_pct_of_profit || 0).toFixed(1)}% / {Number(metrics.consistency_target_pct || 0).toFixed(0)}%
                             </span>
                         )}
                         {Number(metrics.min_trading_days || 0) > 0 && (
-                            <span className="font-tabular" style={{ color: metrics.min_trading_days_met ? 'var(--success)' : 'var(--text-secondary)', fontWeight: 700 }}>
-                                Trading Days: {metrics.trading_days_count || 0} / {metrics.min_trading_days}
+                            <span className={metrics.min_trading_days_met ? 'text-pos' : ''}>
+                                Days {metrics.trading_days_count || 0} / {metrics.min_trading_days}
                             </span>
                         )}
                         {metrics.max_lot_size != null && (
-                            <span className="font-tabular" style={{ color: metrics.is_lot_limit_breached ? 'var(--danger)' : 'var(--text-secondary)', fontWeight: 700 }}>
-                                Max Lot: {Number(metrics.max_lot_used || 0).toFixed(2)} / {Number(metrics.max_lot_size).toFixed(2)}
+                            <span className={metrics.is_lot_limit_breached ? 'text-neg' : ''}>
+                                Max lot {Number(metrics.max_lot_used || 0).toFixed(2)} / {Number(metrics.max_lot_size).toFixed(2)}
                             </span>
                         )}
                     </div>
                 )}
-            </div>
+            </section>
 
             <AccountRuleModal
                 isOpen={isRuleModalOpen}

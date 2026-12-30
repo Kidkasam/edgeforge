@@ -115,7 +115,7 @@ export default function AccountsClassificationMatrix() {
             <div className="matrix-combined-banner">
                 <div className="combined-left">
                     <div className="combined-icon-box">
-                        <Layers size={20} color="#818cf8" />
+                        <Layers size={18} color="var(--primary-light)" />
                     </div>
                     <div>
                         <div className="combined-tag">Unified Portfolio (Together)</div>
@@ -320,7 +320,7 @@ export default function AccountsClassificationMatrix() {
                         <thead>
                             <tr>
                                 <th style={{ textAlign: 'left' }}>Performance Metric</th>
-                                <th style={{ color: '#818cf8' }}>Together (Combined)</th>
+                                <th style={{ color: 'var(--primary-light)' }}>Combined</th>
                                 {tableColumns.map(col => (
                                     <th
                                         key={col.key}

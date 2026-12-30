@@ -53,9 +53,9 @@ export default function TradeReplayChart({ trade, onOhlcSaved }: TradeReplayChar
         }));
         series.setData(formatted);
 
-        series.createPriceLine({ price: Number(trade.entry_price), color: '#818cf8', lineWidth: 2, title: 'ENTRY' });
-        series.createPriceLine({ price: Number(trade.exit_price), color: '#06b6d4', lineWidth: 2, title: 'EXIT' });
-        series.createPriceLine({ price: Number(trade.stop_loss), color: '#f43f5e', lineWidth: 1, title: 'SL' });
+        series.createPriceLine({ price: Number(trade.entry_price), color: '#2563eb', lineWidth: 2, title: 'ENTRY' });
+        series.createPriceLine({ price: Number(trade.exit_price), color: '#60a5fa', lineWidth: 2, title: 'EXIT' });
+        series.createPriceLine({ price: Number(trade.stop_loss), color: '#ef4444', lineWidth: 1, title: 'SL' });
         series.createPriceLine({ price: Number(trade.take_profit), color: '#10b981', lineWidth: 1, title: 'TP' });
         chart.timeScale().fitContent();
 

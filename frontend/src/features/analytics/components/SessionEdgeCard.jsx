@@ -1,38 +1,31 @@
 import React from 'react';
-import { motion } from 'framer-motion';
 import { SessionBadge } from '../../trades/components/Badges';
-
-const MotionDiv = motion.div;
 
 export default function SessionEdgeCard({ sessionBreakdown = [] }) {
     return (
-        <MotionDiv
-            className="glass-card dash-grid-card"
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35 }}
-        >
+        <section className="dash-panel dash-equal-card">
             <div className="dash-box-header">
                 <div>
-                    <h3 className="dash-box-title">Trading Session Edge</h3>
-                    <p className="dash-box-subtitle">Net profitability across global sessions</p>
+                    <h2 className="dash-box-title">Session Performance</h2>
+                    <p className="dash-box-subtitle">Net P&amp;L across trading sessions</p>
                 </div>
             </div>
 
-            <div className="dash-session-list">
+            <div className="dash-flat-list">
                 {sessionBreakdown.map((s) => {
-                    const isPos = Number(s.total_pnl) >= 0;
+                    const pnl = Number(s.total_pnl || 0);
+                    const isPos = pnl >= 0;
                     return (
-                        <div key={s.session} className="dash-session-item">
-                            <div className="dash-session-left">
+                        <div key={s.session} className="dash-flat-row">
+                            <div className="dash-row-left">
                                 <SessionBadge session={s.session} />
-                                <span className="dash-session-count font-tabular">{s.trades} trades</span>
+                                <span className="dash-row-meta font-tabular">· {s.trades} trades</span>
                             </div>
-                            <div className="dash-session-right">
-                                <span className={`dash-session-pnl font-tabular ${isPos ? 'text-pos' : 'text-neg'}`}>
-                                    {isPos ? '+' : ''}${Number(s.total_pnl).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            <div className="dash-row-right font-tabular">
+                                <span className={isPos ? 'text-pos' : 'text-neg'}>
+                                    {isPos ? '+$' : '-$'}{Math.abs(pnl).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </span>
-                                <span className="dash-session-wr font-tabular">{s.win_rate}% WR</span>
+                                <span className="dash-row-sub">{s.win_rate}% win rate</span>
                             </div>
                         </div>
                     );
@@ -42,6 +35,6 @@ export default function SessionEdgeCard({ sessionBreakdown = [] }) {
                     <div className="dash-empty-notice">No session history recorded yet.</div>
                 )}
             </div>
-        </MotionDiv>
+        </section>
     );
 }

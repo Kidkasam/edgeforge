@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, X, SlidersHorizontal, Download, Upload } from 'lucide-react';
+import { Plus, X, Download, Upload } from 'lucide-react';
 import AddTradeModal from '../components/AddTradeModal';
 import DeleteConfirmModal from '../components/DeleteConfirmModal';
 import TradeDetailDrawer from '../components/TradeDetailDrawer';
@@ -49,7 +49,6 @@ const Trades = () => {
     const [expandedNoteTradeId, setExpandedNoteTradeId] = useState(null);
     const [inspectedTrade, setInspectedTrade] = useState(null);
 
-    // 300ms debounce for search queries
     useEffect(() => {
         const timer = setTimeout(() => {
             setFilters((prev) => {
@@ -151,7 +150,7 @@ const Trades = () => {
         try {
             await saveMutation.mutateAsync({ id: editData?.id, tradeData });
             setIsModalOpen(false);
-            toast.success(editData ? 'Trade record updated.' : 'Trade logged to ledger.');
+            toast.success(editData ? 'Trade updated.' : 'Trade saved.');
             setEditData(null);
         } catch (err) {
             console.error('Failed to save trade:', err);
@@ -168,7 +167,7 @@ const Trades = () => {
             await deleteMutation.mutateAsync(deleteModal.id);
             setSelectedTradeIds((prev) => prev.filter((id) => id !== deleteModal.id));
             setDeleteModal({ open: false, id: null, name: '' });
-            toast.success('Trade record deleted.');
+            toast.success('Trade deleted.');
         } catch (err) {
             console.error('Delete failed:', err);
             toast.error('Failed to delete trade.');
@@ -182,7 +181,7 @@ const Trades = () => {
             await bulkDeleteMutation.mutateAsync(selectedTradeIds);
             setSelectedTradeIds([]);
             setBulkDeleteModalOpen(false);
-            toast.success(`Removed ${count} trade record${count > 1 ? 's' : ''}.`);
+            toast.success(`Deleted ${count} trade${count > 1 ? 's' : ''}.`);
         } catch (err) {
             console.error('Batch delete failed:', err);
             toast.error('Failed to delete selected trades.');
@@ -197,40 +196,32 @@ const Trades = () => {
         <div className="trades-page-container">
             <div className="trades-header-row">
                 <div>
-                    <div className="trades-header-badge">
-                        <SlidersHorizontal size={13} />
-                        <span>Execution Ledger</span>
-                    </div>
-                    <h2 className="trades-title">Trade Journal</h2>
-                    <p className="trades-subtitle">Audit, filter, and inspect your analytical trade logs.</p>
+                    <h1 className="trades-title">Trade Journal</h1>
+                    <p className="trades-subtitle">Filter, review, and manage logged executions.</p>
                 </div>
                 <div className="trades-header-actions">
-                    <Link
-                        to="/import"
-                        className="btn btn-glass"
-                        style={{ padding: '0.65rem 1.05rem', fontSize: '0.84rem' }}
-                    >
-                        <Upload size={16} /> Import CSV
+                    <Link to="/import" className="btn btn-glass">
+                        <Upload size={14} /> Import CSV
                     </Link>
                     <button
+                        type="button"
                         onClick={handleExportCSV}
                         className="btn btn-secondary"
-                        style={{ padding: '0.65rem 1.15rem', fontSize: '0.84rem' }}
-                        title="Download CSV Ledger for Prop Firm Audits"
+                        title="Download CSV export"
                     >
-                        <Download size={16} /> Export CSV
+                        <Download size={14} /> Export CSV
                     </button>
                     <button
+                        type="button"
                         onClick={() => { setEditData(null); setIsModalOpen(true); }}
                         className="btn btn-primary"
-                        style={{ padding: '0.65rem 1.4rem' }}
                     >
-                        <Plus size={18} strokeWidth={2.5} /> Log New Trade
+                        <Plus size={14} strokeWidth={2.25} /> Log Trade
                     </button>
                 </div>
             </div>
 
-            <AccountSwitcher style={{ marginBottom: '1.25rem' }} />
+            <AccountSwitcher compact />
             <TradesSummaryStrip summary={summary} />
             <TradesEnvMiniStrip />
 
@@ -246,19 +237,9 @@ const Trades = () => {
             />
 
             {isError && (
-                <div
-                    className="glass-card mobile-actions-below"
-                    style={{
-                        padding: '1rem 1.25rem',
-                        borderColor: 'rgba(244, 63, 94, 0.35)',
-                        justifyContent: 'space-between',
-                        gap: '1rem',
-                    }}
-                >
-                    <span style={{ color: 'var(--danger)', fontSize: '0.85rem', fontWeight: '700' }}>
-                        Unable to load trade records from the server.
-                    </span>
-                    <button type="button" onClick={() => refetch()} className="btn btn-secondary" style={{ padding: '0.4rem 0.9rem', fontSize: '0.78rem' }}>
+                <div className="trades-error-banner mobile-actions-below">
+                    <span className="trades-error-text">Unable to load trade records from the server.</span>
+                    <button type="button" onClick={() => refetch()} className="btn btn-secondary">
                         Retry
                     </button>
                 </div>
@@ -328,19 +309,19 @@ const Trades = () => {
                 isOpen={bulkDeleteModalOpen}
                 onClose={() => setBulkDeleteModalOpen(false)}
                 onConfirm={confirmBulkDelete}
-                title={`Erase ${selectedTradeIds.length} Ledger Records?`}
-                description={`You are about to permanently remove ${selectedTradeIds.length} marked trade record${selectedTradeIds.length > 1 ? 's' : ''} from your sovereign ledger. This action cannot be reversed.`}
+                title={`Delete ${selectedTradeIds.length} trades?`}
+                description={`This permanently removes ${selectedTradeIds.length} selected trade${selectedTradeIds.length > 1 ? 's' : ''} from your journal. This action cannot be undone.`}
                 isDeleting={bulkDeleteMutation.isPending}
             />
 
             {selectedImage && (
                 <div className="trades-lightbox-backdrop" onClick={() => setSelectedImage(null)}>
-                    <button onClick={() => setSelectedImage(null)} className="trades-lightbox-close" title="Close Viewer">
-                        <X size={22} />
+                    <button type="button" onClick={() => setSelectedImage(null)} className="trades-lightbox-close" title="Close Viewer" aria-label="Close screenshot viewer">
+                        <X size={20} />
                     </button>
                     <img
                         src={selectedImage}
-                        alt="Trade Chart Screenshot"
+                        alt="Trade chart screenshot"
                         className="trades-lightbox-img"
                         onClick={(e) => e.stopPropagation()}
                     />

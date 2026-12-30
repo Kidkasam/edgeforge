@@ -1,4 +1,4 @@
-import React, { useEffect, useState, Suspense, lazy } from 'react';
+import React, { useEffect, useRef, useState, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './context/AuthContext';
@@ -10,7 +10,7 @@ import { useTheme } from './hooks/useTheme';
 import { useToast } from './hooks/useToast';
 import Footer from './components/Footer';
 import Logo from './components/Logo';
-import Loader from './components/Loader';
+import { PageSkeleton } from './components/Skeleton';
 import AddTradeModal from './components/AddTradeModal';
 import MarketSessionTicker from './components/MarketSessionTicker';
 import NotificationsBell from './components/NotificationsBell';
@@ -20,11 +20,10 @@ import { serializeTradePayload } from './lib/tradePayload';
 import { invalidateTradingQueries, queryClient } from './lib/queryClient';
 import {
   LayoutDashboard, History, LogOut, User,
-  Menu, X, Sun, Moon, Zap, ChevronRight, Shield, Plus,
-  Calendar, Info, BarChart3, BookOpen, Layers, Upload, ChevronDown, Play
+  Menu, X, Sun, Moon, ChevronRight, Plus,
+  Calendar, BarChart3, BookOpen, Layers, Upload, ChevronDown, Play,
 } from 'lucide-react';
 
-// Code-split heavy page views so initial load is lightweight and instant
 const Login = lazy(() => import('./pages/Login'));
 const Register = lazy(() => import('./pages/Register'));
 const VerifyEmail = lazy(() => import('./pages/VerifyEmail'));
@@ -45,7 +44,7 @@ const NotFound = lazy(() => import('./pages/NotFound'));
 
 const PrivateRoute = ({ children }) => {
   const { isAuthenticated, isInitializing } = useAuth();
-  if (isInitializing) return <Loader text="Restoring Secure Session" fullScreen />;
+  if (isInitializing) return <PageSkeleton label="Signing you in..." />;
   return isAuthenticated ? children : <Navigate to="/login" replace />;
 };
 
@@ -54,38 +53,34 @@ const Navigation = ({ onOpenAddTrade }) => {
   const { theme, toggleTheme } = useTheme();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isToolsOpen, setIsToolsOpen] = useState(false);
+  const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const [navInk, setNavInk] = useState({ opacity: 0, width: 0, x: 0 });
-  const navLinksRef = React.useRef(null);
-  const toolsRef = React.useRef(null);
+  const toolsRef = useRef(null);
+  const userMenuRef = useRef(null);
   const location = useLocation();
 
-  const moveNavInk = (target) => {
-    const container = navLinksRef.current;
-    if (!target || !container) {
-      setNavInk((prev) => ({ ...prev, opacity: 0 }));
-      return;
-    }
-    const tRect = target.getBoundingClientRect();
-    const cRect = container.getBoundingClientRect();
-    setNavInk({ opacity: 1, width: tRect.width, x: tRect.left - cRect.left });
-  };
-
   useEffect(() => {
-    const handleScroll = () => setScrolled(window.scrollY > 20);
-    window.addEventListener('scroll', handleScroll);
+    const handleScroll = () => setScrolled(window.scrollY > 12);
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
   useEffect(() => {
-    if (!isToolsOpen) return undefined;
+    if (!isToolsOpen && !isUserMenuOpen) return undefined;
     const handleClickOutside = (e) => {
-      if (toolsRef.current && !toolsRef.current.contains(e.target)) {
+      if (isToolsOpen && toolsRef.current && !toolsRef.current.contains(e.target)) {
         setIsToolsOpen(false);
+      }
+      if (isUserMenuOpen && userMenuRef.current && !userMenuRef.current.contains(e.target)) {
+        setIsUserMenuOpen(false);
       }
     };
     const handleEsc = (e) => {
-      if (e.key === 'Escape') setIsToolsOpen(false);
+      if (e.key === 'Escape') {
+        setIsToolsOpen(false);
+        setIsUserMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     window.addEventListener('keydown', handleEsc);
@@ -93,21 +88,21 @@ const Navigation = ({ onOpenAddTrade }) => {
       document.removeEventListener('mousedown', handleClickOutside);
       window.removeEventListener('keydown', handleEsc);
     };
-  }, [isToolsOpen]);
+  }, [isToolsOpen, isUserMenuOpen]);
 
-  // Global keyboard shortcut to open trade logger anywhere
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if (isAuthenticated && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         onOpenAddTrade?.();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onOpenAddTrade]);
+  }, [isAuthenticated, onOpenAddTrade]);
 
   const closeSidebar = () => setIsSidebarOpen(false);
+  const userInitial = (username || 'T').slice(0, 1).toUpperCase();
 
   return (
     <>
@@ -115,37 +110,36 @@ const Navigation = ({ onOpenAddTrade }) => {
         <div className="nav-inner">
           <div className="nav-left-group">
             <Link to="/" className="nav-brand" onClick={closeSidebar}>
-              <Logo size={scrolled ? 30 : 34} />
-              <h1>EdgeForge</h1>
+              <Logo size={26} />
+              <span className="nav-brand-text">EdgeForge</span>
             </Link>
 
-            <div
-              ref={navLinksRef}
-              className="desktop-only nav-desktop-links"
-              onMouseLeave={() => moveNavInk(null)}
-            >
+            <div className="desktop-only nav-desktop-links">
               {isAuthenticated ? (
                 <>
                   <Link to="/" className={`nav-link ${location.pathname === '/' ? 'active' : ''}`}>
-                    <LayoutDashboard size={15} /> Dashboard
-                  </Link>
-                  <Link to="/calendar" className={`nav-link ${location.pathname === '/calendar' ? 'active' : ''}`}>
-                    <Calendar size={15} /> Calendar
+                    Dashboard
                   </Link>
                   <Link to="/trades" className={`nav-link ${location.pathname === '/trades' ? 'active' : ''}`}>
-                    <History size={15} /> Journal
+                    Journal
+                  </Link>
+                  <Link to="/calendar" className={`nav-link ${location.pathname === '/calendar' ? 'active' : ''}`}>
+                    Calendar
                   </Link>
                   <Link to="/analytics" className={`nav-link ${location.pathname === '/analytics' ? 'active' : ''}`}>
-                    <BarChart3 size={15} /> Analytics
+                    Analytics
                   </Link>
                   <Link to="/backtest" className={`nav-link ${location.pathname === '/backtest' ? 'active' : ''}`}>
-                    <Play size={15} /> Backtest
+                    Backtest
                   </Link>
                   <div ref={toolsRef} className="nav-more-wrap">
                     <button
                       type="button"
                       className={`nav-link ${['/playbooks', '/notebook', '/import'].includes(location.pathname) ? 'active' : ''}`}
-                      onClick={() => setIsToolsOpen((p) => !p)}
+                      onClick={() => {
+                        setIsToolsOpen((p) => !p);
+                        setIsUserMenuOpen(false);
+                      }}
                       aria-expanded={isToolsOpen}
                       aria-haspopup="menu"
                     >
@@ -153,94 +147,123 @@ const Navigation = ({ onOpenAddTrade }) => {
                     </button>
                     {isToolsOpen && (
                       <div className="nav-more-menu" role="menu" onClick={() => setIsToolsOpen(false)}>
-                        <Link to="/playbooks" className={`nav-link ${location.pathname === '/playbooks' ? 'active' : ''}`} role="menuitem"><Layers size={15} /> Playbooks</Link>
-                        <Link to="/notebook" className={`nav-link ${location.pathname === '/notebook' ? 'active' : ''}`} role="menuitem"><BookOpen size={15} /> Notebook</Link>
-                        <Link to="/import" className={`nav-link ${location.pathname === '/import' ? 'active' : ''}`} role="menuitem"><Upload size={15} /> Import CSV</Link>
+                        <Link to="/playbooks" className={`nav-link ${location.pathname === '/playbooks' ? 'active' : ''}`} role="menuitem">
+                          <Layers size={14} /> Playbooks
+                        </Link>
+                        <Link to="/notebook" className={`nav-link ${location.pathname === '/notebook' ? 'active' : ''}`} role="menuitem">
+                          <BookOpen size={14} /> Notebook
+                        </Link>
+                        <Link to="/import" className={`nav-link ${location.pathname === '/import' ? 'active' : ''}`} role="menuitem">
+                          <Upload size={14} /> Import
+                        </Link>
                       </div>
                     )}
                   </div>
                 </>
               ) : (
                 <>
-                  <a href="#capabilities" className="nav-link" onMouseEnter={(e) => moveNavInk(e.currentTarget)} onFocus={(e) => moveNavInk(e.currentTarget)}>Capabilities</a>
-                  <a href="#how" className="nav-link" onMouseEnter={(e) => moveNavInk(e.currentTarget)} onFocus={(e) => moveNavInk(e.currentTarget)}>How it works</a>
-                  <a href="#features" className="nav-link" onMouseEnter={(e) => moveNavInk(e.currentTarget)} onFocus={(e) => moveNavInk(e.currentTarget)}>Modules</a>
-                  <a href="#faq" className="nav-link" onMouseEnter={(e) => moveNavInk(e.currentTarget)} onFocus={(e) => moveNavInk(e.currentTarget)}>FAQ</a>
-                  <span
-                    className="nav-ink"
-                    aria-hidden="true"
-                    style={{
-                      opacity: navInk.opacity,
-                      width: `${navInk.width}px`,
-                      transform: `translateX(${navInk.x}px)`,
-                    }}
-                  />
+                  <a href="#capabilities" className="nav-link">Capabilities</a>
+                  <a href="#how" className="nav-link">How it works</a>
+                  <a href="#features" className="nav-link">Modules</a>
+                  <a href="#faq" className="nav-link">FAQ</a>
                 </>
               )}
             </div>
           </div>
 
           <div className="nav-right-group">
-            {/* Real-time Global Market Sessions Ticker */}
-            <div className="desktop-only nav-ticker-wrap">
-              <MarketSessionTicker />
-            </div>
+            {isAuthenticated && (
+              <button
+                type="button"
+                onClick={() => onOpenAddTrade?.()}
+                className="btn btn-primary desktop-only nav-log-trade-btn"
+                title="Log Trade (Ctrl+K)"
+              >
+                <Plus size={14} strokeWidth={2.25} />
+                <span>Log Trade</span>
+              </button>
+            )}
 
-            <button type="button" onClick={toggleTheme} className="theme-toggle" title="Toggle Theme" aria-label="Toggle Theme">
-              {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="theme-toggle"
+              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              aria-label="Toggle Theme"
+            >
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
             </button>
 
             {isAuthenticated && <NotificationsBell />}
 
             {isAuthenticated ? (
-              <>
+              <div ref={userMenuRef} className="nav-user-menu-wrap desktop-only">
                 <button
                   type="button"
-                  onClick={() => onOpenAddTrade?.()}
-                  className="btn btn-primary desktop-only nav-log-trade-btn"
-                  title="Quick Log Trade (Shortcut: Ctrl+K)"
+                  className="nav-avatar-btn"
+                  onClick={() => {
+                    setIsUserMenuOpen((p) => !p);
+                    setIsToolsOpen(false);
+                  }}
+                  aria-expanded={isUserMenuOpen}
+                  aria-haspopup="menu"
+                  aria-label="Account menu"
                 >
-                  <Plus size={15} strokeWidth={2.5} />
-                  <span className="nav-log-trade-label">Log Trade</span>
-                  <kbd className="nav-kbd-hint">Ctrl+K</kbd>
+                  <span className="nav-avatar-initial">{userInitial}</span>
+                  <ChevronDown size={13} className="nav-avatar-chevron" />
                 </button>
-
-                <Link to="/profile" className="user-pill desktop-only" title="Profile & Settings">
-                  <div className="user-avatar">
-                    <User size={13} color="white" />
+                {isUserMenuOpen && (
+                  <div className="nav-user-menu" role="menu">
+                    <div className="nav-user-menu-head">
+                      <span className="nav-user-menu-name">{username || 'Trader'}</span>
+                      <MarketSessionTicker className="nav-user-menu-clock" />
+                    </div>
+                    <div className="nav-menu-divider" />
+                    <Link
+                      to="/profile"
+                      className="nav-link nav-user-menu-item"
+                      role="menuitem"
+                      onClick={() => setIsUserMenuOpen(false)}
+                    >
+                      <User size={14} /> Profile
+                    </Link>
+                    <button
+                      type="button"
+                      className="nav-link nav-user-menu-item nav-user-menu-signout"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsUserMenuOpen(false);
+                        logout();
+                      }}
+                    >
+                      <LogOut size={14} /> Sign out
+                    </button>
                   </div>
-                  <span className="user-name">{username || 'Trader'}</span>
-                </Link>
-
-                <button
-                  type="button"
-                  onClick={() => logout()}
-                  className="btn btn-glass desktop-only nav-signout-btn"
-                  title="Sign Out"
-                  aria-label="Sign Out"
-                >
-                  <LogOut size={15} />
-                  <span className="nav-signout-label">Sign Out</span>
-                </button>
-              </>
+                )}
+              </div>
             ) : (
               <>
                 <div className="desktop-only nav-desktop-auth">
                   <Link to="/login" className="btn btn-glass nav-auth-glass-btn">
-                    Login
+                    Log in
                   </Link>
                   <Link to="/register" className="btn btn-primary nav-auth-primary-btn">
-                    Forge Access
+                    Get started
                   </Link>
                 </div>
                 <Link to="/login" className="btn btn-glass mobile-only nav-auth-mobile-btn">
-                  Login
+                  Log in
                 </Link>
               </>
             )}
 
-            <button type="button" onClick={() => setIsSidebarOpen(true)} className="theme-toggle mobile-only" aria-label="Open Menu">
-              <Menu size={19} />
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen(true)}
+              className="theme-toggle mobile-only"
+              aria-label="Open Menu"
+            >
+              <Menu size={18} />
             </button>
           </div>
         </div>
@@ -249,11 +272,11 @@ const Navigation = ({ onOpenAddTrade }) => {
       {isAuthenticated && (
         <nav className="mobile-bottom-nav" aria-label="Primary Mobile Navigation">
           <Link to="/" className={`mobile-bottom-item ${location.pathname === '/' ? 'active' : ''}`} onClick={closeSidebar}>
-            <LayoutDashboard size={19} />
+            <LayoutDashboard size={18} />
             <span>Home</span>
           </Link>
           <Link to="/calendar" className={`mobile-bottom-item ${location.pathname === '/calendar' ? 'active' : ''}`} onClick={closeSidebar}>
-            <Calendar size={19} />
+            <Calendar size={18} />
             <span>Calendar</span>
           </Link>
           <button
@@ -263,43 +286,38 @@ const Navigation = ({ onOpenAddTrade }) => {
             aria-label="Log Trade"
           >
             <span className="mobile-bottom-plus">
-              <Plus size={19} strokeWidth={2.5} />
+              <Plus size={18} strokeWidth={2.25} />
             </span>
             <span>Log</span>
           </button>
           <Link to="/trades" className={`mobile-bottom-item ${location.pathname === '/trades' ? 'active' : ''}`} onClick={closeSidebar}>
-            <History size={19} />
+            <History size={18} />
             <span>Journal</span>
           </Link>
           <Link to="/profile" className={`mobile-bottom-item ${location.pathname === '/profile' ? 'active' : ''}`} onClick={closeSidebar}>
-            <User size={19} />
+            <User size={18} />
             <span>Profile</span>
           </Link>
         </nav>
       )}
 
-      {/* Mobile Sidebar */}
       {isSidebarOpen && (
         <>
           <div className="sidebar-overlay" onClick={closeSidebar} />
-          <aside className="sidebar">
+          <aside className="sidebar" aria-label="Navigation drawer">
             <div className="sidebar-header">
               <div className="sidebar-user-block">
                 <div className="sidebar-avatar-box">
-                  <User size={20} color="white" />
+                  <span className="sidebar-avatar-letter">{userInitial}</span>
                 </div>
                 <div>
                   <div className="sidebar-username">{username || 'Trader'}</div>
-                  <div className="sidebar-role-badge">Trader Account</div>
+                  <MarketSessionTicker className="sidebar-clock-meta" />
                 </div>
               </div>
               <button type="button" onClick={closeSidebar} className="theme-toggle sidebar-close-btn" aria-label="Close Menu">
-                <X size={19} />
+                <X size={18} />
               </button>
-            </div>
-
-            <div className="sidebar-ticker-row">
-              <MarketSessionTicker />
             </div>
 
             <div className="sidebar-nav-list">
@@ -310,67 +328,63 @@ const Navigation = ({ onOpenAddTrade }) => {
                     onClick={() => { closeSidebar(); onOpenAddTrade?.(); }}
                     className="btn btn-primary sidebar-quick-btn"
                   >
-                    <Plus size={16} /> Quick Log Trade
+                    <Plus size={15} /> Log Trade
                   </button>
                   <Link to="/" className={`nav-link sidebar-nav-link ${location.pathname === '/' ? 'active' : ''}`} onClick={closeSidebar}>
-                    <LayoutDashboard size={18} /><span>Dashboard</span>
-                    <ChevronRight size={15} className="sidebar-chevron" />
-                  </Link>
-                  <Link to="/calendar" className={`nav-link sidebar-nav-link ${location.pathname === '/calendar' ? 'active' : ''}`} onClick={closeSidebar}>
-                    <Calendar size={18} /><span>Prop Calendar</span>
-                    <ChevronRight size={15} className="sidebar-chevron" />
+                    <LayoutDashboard size={16} /><span>Dashboard</span>
+                    <ChevronRight size={14} className="sidebar-chevron" />
                   </Link>
                   <Link to="/trades" className={`nav-link sidebar-nav-link ${location.pathname === '/trades' ? 'active' : ''}`} onClick={closeSidebar}>
-                    <History size={18} /><span>Trade History</span>
-                    <ChevronRight size={15} className="sidebar-chevron" />
+                    <History size={16} /><span>Journal</span>
+                    <ChevronRight size={14} className="sidebar-chevron" />
+                  </Link>
+                  <Link to="/calendar" className={`nav-link sidebar-nav-link ${location.pathname === '/calendar' ? 'active' : ''}`} onClick={closeSidebar}>
+                    <Calendar size={16} /><span>Calendar</span>
+                    <ChevronRight size={14} className="sidebar-chevron" />
                   </Link>
                   <Link to="/analytics" className={`nav-link sidebar-nav-link ${location.pathname === '/analytics' ? 'active' : ''}`} onClick={closeSidebar}>
-                    <BarChart3 size={18} /><span>Execution Analytics</span>
-                    <ChevronRight size={15} className="sidebar-chevron" />
+                    <BarChart3 size={16} /><span>Analytics</span>
+                    <ChevronRight size={14} className="sidebar-chevron" />
                   </Link>
                   <Link to="/backtest" className={`nav-link sidebar-nav-link ${location.pathname === '/backtest' ? 'active' : ''}`} onClick={closeSidebar}>
-                    <Play size={18} /><span>FX Replay Backtest</span>
-                    <ChevronRight size={15} className="sidebar-chevron" />
+                    <Play size={16} /><span>Backtest</span>
+                    <ChevronRight size={14} className="sidebar-chevron" />
                   </Link>
                   <Link to="/playbooks" className={`nav-link sidebar-nav-link ${location.pathname === '/playbooks' ? 'active' : ''}`} onClick={closeSidebar}>
-                    <Layers size={18} /><span>Playbooks & Mistakes</span>
-                    <ChevronRight size={15} className="sidebar-chevron" />
+                    <Layers size={16} /><span>Playbooks</span>
+                    <ChevronRight size={14} className="sidebar-chevron" />
                   </Link>
                   <Link to="/notebook" className={`nav-link sidebar-nav-link ${location.pathname === '/notebook' ? 'active' : ''}`} onClick={closeSidebar}>
-                    <BookOpen size={18} /><span>Daily Notebook & News</span>
-                    <ChevronRight size={15} className="sidebar-chevron" />
+                    <BookOpen size={16} /><span>Notebook</span>
+                    <ChevronRight size={14} className="sidebar-chevron" />
                   </Link>
                   <Link to="/import" className={`nav-link sidebar-nav-link ${location.pathname === '/import' ? 'active' : ''}`} onClick={closeSidebar}>
-                    <Upload size={18} /><span>Import Broker CSV</span>
-                    <ChevronRight size={15} className="sidebar-chevron" />
+                    <Upload size={16} /><span>Import</span>
+                    <ChevronRight size={14} className="sidebar-chevron" />
                   </Link>
                   <Link to="/profile" className={`nav-link sidebar-nav-link ${location.pathname === '/profile' ? 'active' : ''}`} onClick={closeSidebar}>
-                    <User size={18} /><span>Profile & Account</span>
-                    <ChevronRight size={15} className="sidebar-chevron" />
+                    <User size={16} /><span>Profile</span>
+                    <ChevronRight size={14} className="sidebar-chevron" />
                   </Link>
                 </>
               ) : (
                 <>
                   <a href="#capabilities" className="nav-link sidebar-nav-link" onClick={closeSidebar}>
-                    <Zap size={18} /><span>Capabilities</span>
-                    <ChevronRight size={15} className="sidebar-chevron" />
+                    <span>Capabilities</span>
+                    <ChevronRight size={14} className="sidebar-chevron" />
                   </a>
                   <a href="#how" className="nav-link sidebar-nav-link" onClick={closeSidebar}>
-                    <Info size={18} /><span>How it works</span>
-                    <ChevronRight size={15} className="sidebar-chevron" />
+                    <span>How it works</span>
+                    <ChevronRight size={14} className="sidebar-chevron" />
                   </a>
                   <a href="#features" className="nav-link sidebar-nav-link" onClick={closeSidebar}>
-                    <Layers size={18} /><span>Modules</span>
-                    <ChevronRight size={15} className="sidebar-chevron" />
+                    <span>Modules</span>
+                    <ChevronRight size={14} className="sidebar-chevron" />
                   </a>
                   <a href="#faq" className="nav-link sidebar-nav-link" onClick={closeSidebar}>
-                    <BarChart3 size={18} /><span>FAQ</span>
-                    <ChevronRight size={15} className="sidebar-chevron" />
+                    <span>FAQ</span>
+                    <ChevronRight size={14} className="sidebar-chevron" />
                   </a>
-                  <Link to="/login" className="nav-link sidebar-nav-link" onClick={closeSidebar}>
-                    <Shield size={18} /><span>Sign In</span>
-                    <ChevronRight size={15} className="sidebar-chevron" />
-                  </Link>
                 </>
               )}
             </div>
@@ -382,15 +396,15 @@ const Navigation = ({ onOpenAddTrade }) => {
                   onClick={() => { logout(); closeSidebar(); }}
                   className="btn sidebar-signout-btn"
                 >
-                  <LogOut size={16} /> Sign Out
+                  <LogOut size={15} /> Sign out
                 </button>
               ) : (
                 <div className="sidebar-auth-stack">
                   <Link to="/login" onClick={closeSidebar} className="btn btn-glass sidebar-auth-btn">
-                    Login Node
+                    Log in
                   </Link>
                   <Link to="/register" onClick={closeSidebar} className="btn btn-primary sidebar-auth-btn">
-                    Forge Access
+                    Get started
                   </Link>
                 </div>
               )}
@@ -417,7 +431,7 @@ const AppContent = () => {
       await tradeService.createTrade(dataToSend);
       setIsGlobalModalOpen(false);
       await invalidateTradingQueries();
-      toast.success('Trade logged to sovereign ledger.');
+      toast.success('Trade saved.');
     } catch (err) {
       console.error('Failed to save trade:', err);
       const detail = err.response?.data ? Object.values(err.response.data).flat().join(' ') : '';
@@ -430,7 +444,7 @@ const AppContent = () => {
   return (
     <div className={`main-content ${isAuthenticated ? 'has-mobile-bottom-nav' : ''} ${isLandingRoute ? 'is-landing-bleed' : ''}`}>
       <Navigation onOpenAddTrade={() => setIsGlobalModalOpen(true)} />
-      <Suspense fallback={<Loader text="Synchronizing Node Interface" fullScreen />}>
+      <Suspense fallback={<PageSkeleton label="Loading..." />}>
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
@@ -466,7 +480,7 @@ const AppContent = () => {
 
 const HomeLoader = ({ onOpenAddTrade }) => {
   const { isAuthenticated, isInitializing } = useAuth();
-  if (isInitializing) return <Loader text="Restoring Secure Session" fullScreen />;
+  if (isInitializing) return <PageSkeleton label="Signing you in..." />;
   return isAuthenticated ? <Dashboard onOpenAddTrade={onOpenAddTrade} /> : <Landing />;
 };
 
