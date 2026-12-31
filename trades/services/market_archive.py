@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 import csv
 from datetime import date, datetime, timedelta, timezone as dt_timezone
 import io
@@ -10,8 +11,20 @@ import os
 from pathlib import Path
 import struct
 import tempfile
+import threading
 from typing import Optional
+from urllib.parse import urlparse
 import zipfile
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 
 from django.conf import settings
 import requests
@@ -157,19 +170,168 @@ def detect_archive_source(symbol: str, requested_source: str = 'AUTO') -> str:
     return 'EXNESS'
 
 
+MAX_EXNESS_DOWNLOAD_BYTES = 100 * 1024 * 1024
+MAX_EXNESS_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
+MAX_BINANCE_DOWNLOAD_BYTES = 100 * 1024 * 1024
+MAX_BINANCE_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
+MAX_DUKASCOPY_DOWNLOAD_BYTES = 32 * 1024 * 1024
+MAX_DUKASCOPY_UNCOMPRESSED_BYTES = 32 * 1024 * 1024
+MAX_ARCHIVE_ZIP_RATIO = 50
+_ZIP_RATIO_FLOOR_BYTES = 4096
+_SYMBOL_LOCKS_GUARD = threading.Lock()
+_SYMBOL_LOCKS: dict[str, threading.RLock] = {}
+_LOCK_DEPTH = threading.local()
+
+
+def _assert_within_root(path: Path, root: Path) -> Path:
+    resolved_path = path.resolve()
+    resolved_root = root.resolve()
+    if not resolved_path.is_relative_to(resolved_root):
+        raise MarketDataError('Archive path escapes configured archive root directory.')
+    return resolved_path
+
+
+def _ensure_https_url(url: str) -> str:
+    parsed = urlparse((url or '').strip())
+    if parsed.scheme != 'https' or not parsed.hostname:
+        raise MarketDataError('External market data provider URLs must use HTTPS.')
+    return url
+
+
+def _is_safe_flat_member_name(name: str) -> bool:
+    if not name or '\x00' in name or name.startswith(('/', '\\')):
+        return False
+    if '/' in name or '\\' in name or '..' in name:
+        return False
+    return True
+
+
+def _validate_single_csv_zip(zf: zipfile.ZipFile) -> zipfile.ZipInfo:
+    members = [info for info in zf.infolist() if not info.is_dir()]
+    if not members:
+        raise MarketDataError('Archive ZIP contains no CSV file.')
+    if len(members) != 1:
+        raise MarketDataError('Archive ZIP must contain exactly one CSV member.')
+    target = members[0]
+    if not _is_safe_flat_member_name(target.filename) or not target.filename.lower().endswith('.csv'):
+        raise MarketDataError(f'Archive ZIP contains disallowed member path: {target.filename!r}')
+    return target
+
+
+def _stream_zip_member_to_writer(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    write_chunk,
+    *,
+    compressed_size_actual: int,
+    max_uncompressed: int,
+    max_ratio: int = MAX_ARCHIVE_ZIP_RATIO,
+) -> int:
+    total_out = 0
+    comp_base = max(1, int(compressed_size_actual))
+    with zf.open(info, 'r') as src:
+        while True:
+            chunk = src.read(64 * 1024)
+            if not chunk:
+                break
+            total_out += len(chunk)
+            if total_out > max_uncompressed:
+                raise MarketDataError(
+                    f'Archive member exceeded uncompressed limit of {max_uncompressed // (1024 * 1024)} MB.'
+                )
+            if total_out > _ZIP_RATIO_FLOOR_BYTES and total_out > comp_base * max_ratio:
+                raise MarketDataError('Archive member exceeded maximum allowed compression ratio.')
+            write_chunk(chunk)
+    return total_out
+
+
+def _stream_response_bytes(resp, max_bytes: int) -> bytes:
+    cl = resp.headers.get('Content-Length') if hasattr(resp, 'headers') and resp.headers else None
+    if cl is not None:
+        try:
+            if int(cl) > max_bytes:
+                raise MarketDataError(f'Remote download exceeded {max_bytes // (1024 * 1024)} MB limit.')
+        except (TypeError, ValueError):
+            pass
+    buf = io.BytesIO()
+    total = 0
+    for chunk in resp.iter_content(chunk_size=64 * 1024):
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > max_bytes:
+            raise MarketDataError(f'Remote download exceeded {max_bytes // (1024 * 1024)} MB limit.')
+        buf.write(chunk)
+    return buf.getvalue()
+
+
+@contextmanager
+def _symbol_write_lock(canon: str):
+    """Per-symbol re-entrant thread + cross-process advisory file lock."""
+    with _SYMBOL_LOCKS_GUARD:
+        tlock = _SYMBOL_LOCKS.setdefault(canon, threading.RLock())
+    depths = getattr(_LOCK_DEPTH, 'counts', None)
+    if depths is None:
+        depths = {}
+        _LOCK_DEPTH.counts = depths
+
+    with tlock:
+        depth = depths.get(canon, 0)
+        if depth > 0:
+            depths[canon] = depth + 1
+            try:
+                yield
+            finally:
+                depths[canon] -= 1
+            return
+
+        lock_path = _assert_within_root(get_symbol_dir(canon) / '.write.lock', get_archive_root())
+        fh = lock_path.open('a+b')
+        acquired_os_lock = False
+        try:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                acquired_os_lock = True
+            elif msvcrt is not None:
+                fh.seek(0)
+                if fh.read(1) == b'':
+                    fh.write(b'0')
+                    fh.flush()
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                acquired_os_lock = True
+            depths[canon] = 1
+            yield
+        finally:
+            depths.pop(canon, None)
+            if acquired_os_lock:
+                try:
+                    if fcntl is not None:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                    elif msvcrt is not None:
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+            fh.close()
+
+
 def get_symbol_dir(symbol: str) -> Path:
-    d = get_archive_root() / canonical_symbol(symbol)
+    root = get_archive_root()
+    d = _assert_within_root(root / canonical_symbol(symbol), root)
     d.mkdir(parents=True, exist_ok=True)
     return d
 
 
 def _parquet_path(symbol: str, timeframe: str) -> Path:
     tf = normalize_timeframe(timeframe)
-    return get_symbol_dir(symbol) / f'{tf}.parquet'
+    root = get_archive_root()
+    return _assert_within_root(get_symbol_dir(symbol) / f'{tf}.parquet', root)
 
 
 def _meta_path(symbol: str) -> Path:
-    return get_symbol_dir(symbol) / 'meta.json'
+    root = get_archive_root()
+    return _assert_within_root(get_symbol_dir(symbol) / 'meta.json', root)
 
 
 def _dukascopy_pair(canon: str) -> str:
@@ -229,60 +391,67 @@ def parse_date_to_utc(value: str | date | datetime | int | float, end_of_day: bo
 
 def _atomic_write_parquet(symbol: str, timeframe: str, rows: list[dict]) -> int:
     duckdb, pa, pq = _import_duckdb_pyarrow()
+    canon = canonical_symbol(symbol)
     tf = normalize_timeframe(timeframe)
-    out_path = _parquet_path(symbol, tf)
-    tmp_path = out_path.with_suffix('.parquet.tmp')
+    with _symbol_write_lock(canon):
+        out_path = _parquet_path(canon, tf)
 
-    schema = pa.schema([
-        ('time', pa.int64()),
-        ('open', pa.float64()),
-        ('high', pa.float64()),
-        ('low', pa.float64()),
-        ('close', pa.float64()),
-        ('volume', pa.float64()),
-    ])
+        schema = pa.schema([
+            ('time', pa.int64()),
+            ('open', pa.float64()),
+            ('high', pa.float64()),
+            ('low', pa.float64()),
+            ('close', pa.float64()),
+            ('volume', pa.float64()),
+        ])
 
-    by_time: dict[int, tuple[float, float, float, float, float]] = {}
-    if out_path.exists():
-        con = duckdb.connect()
+        by_time: dict[int, tuple[float, float, float, float, float]] = {}
+        if out_path.exists():
+            con = duckdb.connect()
+            try:
+                existing = con.execute(
+                    f"SELECT time, open, high, low, close, volume FROM read_parquet('{_sql_quote_path(out_path)}')"
+                ).fetchall()
+                for t, o, h, lo, c, v in existing:
+                    by_time[int(t)] = (float(o), float(h), float(lo), float(c), float(v))
+            finally:
+                con.close()
+
+        for r in rows:
+            ts = int(r['time'])
+            o = float(r['open'])
+            h = float(r['high'])
+            lo = float(r['low'])
+            c = float(r['close'])
+            v = float(r.get('volume') or 0.0)
+            if o <= 0 or h <= 0 or lo <= 0 or c <= 0:
+                continue
+            by_time[ts] = (o, max(h, o, c, lo), min(lo, o, c, h), c, max(0.0, v))
+
+        if not by_time:
+            return 0
+
+        sorted_times = sorted(by_time.keys())
+        table = pa.table(
+            {
+                'time': sorted_times,
+                'open': [by_time[t][0] for t in sorted_times],
+                'high': [by_time[t][1] for t in sorted_times],
+                'low': [by_time[t][2] for t in sorted_times],
+                'close': [by_time[t][3] for t in sorted_times],
+                'volume': [by_time[t][4] for t in sorted_times],
+            },
+            schema=schema,
+        )
+        fd, tmp_name = tempfile.mkstemp(dir=out_path.parent, suffix='.parquet.tmp')
+        os.close(fd)
+        tmp_path = Path(tmp_name)
         try:
-            existing = con.execute(
-                f"SELECT time, open, high, low, close, volume FROM read_parquet('{_sql_quote_path(out_path)}')"
-            ).fetchall()
-            for t, o, h, lo, c, v in existing:
-                by_time[int(t)] = (float(o), float(h), float(lo), float(c), float(v))
+            pq.write_table(table, tmp_path, compression='zstd')
+            os.replace(tmp_path, out_path)
         finally:
-            con.close()
-
-    for r in rows:
-        ts = int(r['time'])
-        o = float(r['open'])
-        h = float(r['high'])
-        lo = float(r['low'])
-        c = float(r['close'])
-        v = float(r.get('volume') or 0.0)
-        if o <= 0 or h <= 0 or lo <= 0 or c <= 0:
-            continue
-        by_time[ts] = (o, max(h, o, c, lo), min(lo, o, c, h), c, max(0.0, v))
-
-    if not by_time:
-        return 0
-
-    sorted_times = sorted(by_time.keys())
-    table = pa.table(
-        {
-            'time': sorted_times,
-            'open': [by_time[t][0] for t in sorted_times],
-            'high': [by_time[t][1] for t in sorted_times],
-            'low': [by_time[t][2] for t in sorted_times],
-            'close': [by_time[t][3] for t in sorted_times],
-            'volume': [by_time[t][4] for t in sorted_times],
-        },
-        schema=schema,
-    )
-    pq.write_table(table, tmp_path, compression='zstd')
-    os.replace(tmp_path, out_path)
-    return len(sorted_times)
+            tmp_path.unlink(missing_ok=True)
+        return len(sorted_times)
 
 
 def _duckdb_bucket_expr(tf: str, symbol: str, source: str = '') -> str:
@@ -306,78 +475,89 @@ def rebuild_rollups(symbol: str, source: str = 'ARCHIVE', base_tf: str = '1min')
     duckdb, _, _ = _import_duckdb_pyarrow()
     canon = canonical_symbol(symbol)
     base_norm = normalize_timeframe(base_tf)
-    base_path = _parquet_path(canon, base_norm)
-    if not base_path.exists():
-        raise MarketDataError(f'No base Parquet file found for {canon} ({base_norm}).')
+    with _symbol_write_lock(canon):
+        base_path = _parquet_path(canon, base_norm)
+        if not base_path.exists():
+            raise MarketDataError(f'No base Parquet file found for {canon} ({base_norm}).')
 
-    base_sec = TIMEFRAME_SECONDS[base_norm]
-    con = duckdb.connect()
-    try:
-        base_sql = _sql_quote_path(base_path)
-        for tf in ARCHIVE_TIMEFRAMES:
-            tf_sec = TIMEFRAME_SECONDS[tf]
-            if tf_sec <= base_sec:
-                continue
-            out_path = _parquet_path(canon, tf)
-            tmp_path = out_path.with_suffix('.parquet.tmp')
-            tmp_sql = _sql_quote_path(tmp_path)
-            bucket_expr = _duckdb_bucket_expr(tf, canon, source)
-            con.execute(
-                f"""
-                COPY (
-                    SELECT
-                        {bucket_expr} AS time,
-                        arg_min(open, time) AS open,
-                        max(high) AS high,
-                        min(low) AS low,
-                        arg_max(close, time) AS close,
-                        sum(volume) AS volume
-                    FROM read_parquet('{base_sql}')
-                    GROUP BY 1
-                    ORDER BY 1
-                ) TO '{tmp_sql}' (FORMAT PARQUET, COMPRESSION ZSTD)
-                """
-            )
-            os.replace(tmp_path, out_path)
+        base_sec = TIMEFRAME_SECONDS[base_norm]
+        con = duckdb.connect()
+        try:
+            base_sql = _sql_quote_path(base_path)
+            for tf in ARCHIVE_TIMEFRAMES:
+                tf_sec = TIMEFRAME_SECONDS[tf]
+                if tf_sec <= base_sec:
+                    continue
+                out_path = _parquet_path(canon, tf)
+                fd, tmp_name = tempfile.mkstemp(dir=out_path.parent, suffix='.parquet.tmp')
+                os.close(fd)
+                tmp_path = Path(tmp_name)
+                try:
+                    tmp_sql = _sql_quote_path(tmp_path)
+                    bucket_expr = _duckdb_bucket_expr(tf, canon, source)
+                    con.execute(
+                        f"""
+                        COPY (
+                            SELECT
+                                {bucket_expr} AS time,
+                                arg_min(open, time) AS open,
+                                max(high) AS high,
+                                min(low) AS low,
+                                arg_max(close, time) AS close,
+                                sum(volume) AS volume
+                            FROM read_parquet('{base_sql}')
+                            GROUP BY 1
+                            ORDER BY 1
+                        ) TO '{tmp_sql}' (FORMAT PARQUET, COMPRESSION ZSTD)
+                        """
+                    )
+                    os.replace(tmp_path, out_path)
+                finally:
+                    tmp_path.unlink(missing_ok=True)
 
-        counts: dict[str, int] = {}
-        start_time: Optional[int] = None
-        end_time: Optional[int] = None
-        available: list[str] = []
-        total_bytes = 0
-        for tf in ARCHIVE_TIMEFRAMES:
-            p = _parquet_path(canon, tf)
-            if not p.exists():
-                continue
-            total_bytes += p.stat().st_size
-            cnt, mn, mx = con.execute(
-                f"SELECT count(*), min(time), max(time) FROM read_parquet('{_sql_quote_path(p)}')"
-            ).fetchone()
-            counts[tf] = int(cnt or 0)
-            available.append(tf)
-            if tf == base_norm:
-                start_time = int(mn) if mn is not None else None
-                end_time = int(mx) if mx is not None else None
-    finally:
-        con.close()
+            counts: dict[str, int] = {}
+            start_time: Optional[int] = None
+            end_time: Optional[int] = None
+            available: list[str] = []
+            total_bytes = 0
+            for tf in ARCHIVE_TIMEFRAMES:
+                p = _parquet_path(canon, tf)
+                if not p.exists():
+                    continue
+                total_bytes += p.stat().st_size
+                cnt, mn, mx = con.execute(
+                    f"SELECT count(*), min(time), max(time) FROM read_parquet('{_sql_quote_path(p)}')"
+                ).fetchone()
+                counts[tf] = int(cnt or 0)
+                available.append(tf)
+                if tf == base_norm:
+                    start_time = int(mn) if mn is not None else None
+                    end_time = int(mx) if mx is not None else None
+        finally:
+            con.close()
 
-    meta = {
-        'canonical': canon,
-        'symbol': display_symbol(canon),
-        'source': source,
-        'base_timeframe': base_norm,
-        'available_timeframes': available,
-        'start_time': start_time,
-        'end_time': end_time,
-        'counts': counts,
-        'size_mb': round(total_bytes / (1024 * 1024), 2),
-        'updated_at': datetime.now(tz=dt_timezone.utc).isoformat(),
-    }
-    meta_file = _meta_path(canon)
-    tmp_meta = meta_file.with_suffix('.json.tmp')
-    tmp_meta.write_text(json.dumps(meta, indent=2), encoding='utf-8')
-    os.replace(tmp_meta, meta_file)
-    return meta
+        meta = {
+            'canonical': canon,
+            'symbol': display_symbol(canon),
+            'source': source,
+            'base_timeframe': base_norm,
+            'available_timeframes': available,
+            'start_time': start_time,
+            'end_time': end_time,
+            'counts': counts,
+            'size_mb': round(total_bytes / (1024 * 1024), 2),
+            'updated_at': datetime.now(tz=dt_timezone.utc).isoformat(),
+        }
+        meta_file = _meta_path(canon)
+        fd, tmp_meta_name = tempfile.mkstemp(dir=meta_file.parent, suffix='.json.tmp')
+        os.close(fd)
+        tmp_meta = Path(tmp_meta_name)
+        try:
+            tmp_meta.write_text(json.dumps(meta, indent=2), encoding='utf-8')
+            os.replace(tmp_meta, meta_file)
+        finally:
+            tmp_meta.unlink(missing_ok=True)
+        return meta
 
 
 def write_candles_to_archive(symbol: str, candles: list[dict], source: str = 'ARCHIVE', base_tf: str = '1min') -> dict:
@@ -385,8 +565,9 @@ def write_candles_to_archive(symbol: str, candles: list[dict], source: str = 'AR
         raise MarketDataError('No valid candles provided to write to archive.')
     canon = canonical_symbol(symbol)
     tf = normalize_timeframe(base_tf)
-    _atomic_write_parquet(canon, tf, candles)
-    return rebuild_rollups(canon, source=source, base_tf=tf)
+    with _symbol_write_lock(canon):
+        _atomic_write_parquet(canon, tf, candles)
+        return rebuild_rollups(canon, source=source, base_tf=tf)
 
 
 def get_archive_meta(symbol: str) -> Optional[dict]:
@@ -725,29 +906,42 @@ def _iter_months(start_dt: datetime, end_dt: datetime):
 
 
 def _parse_binance_zip_bytes(raw_bytes: bytes, start_ts: int, end_ts: int) -> list[dict]:
+    if len(raw_bytes) > MAX_BINANCE_DOWNLOAD_BYTES:
+        raise MarketDataError('Binance Vision ZIP exceeded maximum allowed download size.')
     out: list[dict] = []
-    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
-        for name in zf.namelist():
-            if not name.endswith('.csv'):
-                continue
-            with zf.open(name) as fh:
-                reader = csv.reader(io.TextIOWrapper(fh, encoding='utf-8'))
-                for row in reader:
-                    if len(row) < 6 or not row[0].isdigit():
-                        continue
-                    raw_ms = int(row[0])
-                    # Binance Vision switched some 2025+ files to microseconds!
-                    ts = raw_ms // 1_000_000 if raw_ms > 10_000_000_000_000 else raw_ms // 1000
-                    if ts < start_ts or ts > end_ts:
-                        continue
-                    out.append({
-                        'time': ts,
-                        'open': float(row[1]),
-                        'high': float(row[2]),
-                        'low': float(row[3]),
-                        'close': float(row[4]),
-                        'volume': float(row[5]),
-                    })
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            csv_info = _validate_single_csv_zip(zf)
+            csv_buf = io.BytesIO()
+            _stream_zip_member_to_writer(
+                zf,
+                csv_info,
+                csv_buf.write,
+                compressed_size_actual=len(raw_bytes),
+                max_uncompressed=MAX_BINANCE_UNCOMPRESSED_BYTES,
+                max_ratio=MAX_ARCHIVE_ZIP_RATIO,
+            )
+    except zipfile.BadZipFile as exc:
+        raise MarketDataError('Binance Vision archive is invalid or corrupted.') from exc
+
+    csv_buf.seek(0)
+    reader = csv.reader(io.TextIOWrapper(csv_buf, encoding='utf-8', errors='replace'))
+    for row in reader:
+        if len(row) < 6 or not row[0].isdigit():
+            continue
+        raw_ms = int(row[0])
+        # Binance Vision switched some 2025+ files to microseconds!
+        ts = raw_ms // 1_000_000 if raw_ms > 10_000_000_000_000 else raw_ms // 1000
+        if ts < start_ts or ts > end_ts:
+            continue
+        out.append({
+            'time': ts,
+            'open': float(row[1]),
+            'high': float(row[2]),
+            'low': float(row[3]),
+            'close': float(row[4]),
+            'volume': float(row[5]),
+        })
     return out
 
 
@@ -763,21 +957,27 @@ def sync_binance_vision_1m(
     if end_dt < start_dt:
         raise MarketDataError('end_date must be after start_date.')
 
-    base_url = getattr(settings, 'BINANCE_VISION_BASE_URL', 'https://data.binance.vision').rstrip('/')
+    base_url = _ensure_https_url(getattr(settings, 'BINANCE_VISION_BASE_URL', 'https://data.binance.vision').rstrip('/'))
     start_ts = int(start_dt.timestamp())
     end_ts = int(end_dt.timestamp())
     collected: list[dict] = []
     last_zip_ts = start_ts
 
     for y, m in _iter_months(start_dt, end_dt):
-        url = f'{base_url}/data/spot/monthly/klines/{canon}/1m/{canon}-1m-{y:04d}-{m:02d}.zip'
+        url = _ensure_https_url(f'{base_url}/data/spot/monthly/klines/{canon}/1m/{canon}-1m-{y:04d}-{m:02d}.zip')
         try:
-            resp = requests.get(url, timeout=30)
+            resp = requests.get(url, stream=True, timeout=30, allow_redirects=False)
         except requests.RequestException:
             continue
-        if resp.status_code != 200:
+        try:
+            if resp.status_code != 200:
+                continue
+            zip_bytes = _stream_response_bytes(resp, MAX_BINANCE_DOWNLOAD_BYTES)
+        except requests.RequestException:
             continue
-        month_rows = _parse_binance_zip_bytes(resp.content, start_ts, end_ts)
+        finally:
+            resp.close()
+        month_rows = _parse_binance_zip_bytes(zip_bytes, start_ts, end_ts)
         if month_rows:
             collected.extend(month_rows)
             last_zip_ts = max(last_zip_ts, max(r['time'] for r in month_rows))
@@ -811,10 +1011,17 @@ def _decode_dukascopy_bi5(raw_bytes: bytes, hour_start_ts: int, divisor: float) 
     """Decode a Dukascopy hourly LZMA tick `.bi5` payload straight into 1-minute midpoint OHLCV bars."""
     if not raw_bytes:
         return []
+    if len(raw_bytes) > MAX_DUKASCOPY_DOWNLOAD_BYTES:
+        raise MarketDataError('Dukascopy BI5 payload exceeded maximum download size.')
+    decompressor = lzma.LZMADecompressor()
     try:
-        unpacked = lzma.decompress(raw_bytes)
-    except lzma.LZMAError:
-        return []
+        unpacked = decompressor.decompress(raw_bytes, max_length=MAX_DUKASCOPY_UNCOMPRESSED_BYTES + 1)
+    except lzma.LZMAError as exc:
+        raise MarketDataError('Dukascopy BI5 payload is invalid or corrupted.') from exc
+    if len(unpacked) > MAX_DUKASCOPY_UNCOMPRESSED_BYTES:
+        raise MarketDataError('Dukascopy BI5 payload exceeded uncompressed size limit.')
+    if not decompressor.eof:
+        raise MarketDataError('Dukascopy BI5 payload was truncated or exceeded decompression limit.')
     record_size = 20
     count = len(unpacked) // record_size
     if count == 0:
@@ -848,16 +1055,26 @@ def _decode_dukascopy_bi5(raw_bytes: bytes, hour_start_ts: int, divisor: float) 
 
 def _fetch_dukascopy_hour(base_url: str, dk_pair: str, hour_dt: datetime, divisor: float) -> tuple[list[dict], Optional[int]]:
     month_zero = hour_dt.month - 1
-    url = f'{base_url}/{dk_pair}/{hour_dt.year:04d}/{month_zero:02d}/{hour_dt.day:02d}/{hour_dt.hour:02d}h_ticks.bi5'
+    url = _ensure_https_url(
+        f'{base_url}/{dk_pair}/{hour_dt.year:04d}/{month_zero:02d}/{hour_dt.day:02d}/{hour_dt.hour:02d}h_ticks.bi5'
+    )
     try:
-        resp = requests.get(url, timeout=15)
+        resp = requests.get(url, stream=True, timeout=15, allow_redirects=False)
     except requests.RequestException:
         return [], None
-    if resp.status_code == 429:
-        return [], 429
-    if resp.status_code != 200 or not resp.content:
-        return [], resp.status_code
-    return _decode_dukascopy_bi5(resp.content, int(hour_dt.timestamp()), divisor), 200
+    try:
+        if resp.status_code == 429:
+            return [], 429
+        if resp.status_code != 200:
+            return [], resp.status_code
+        payload = _stream_response_bytes(resp, MAX_DUKASCOPY_DOWNLOAD_BYTES)
+    except (requests.RequestException, MarketDataError):
+        return [], None
+    finally:
+        resp.close()
+    if not payload:
+        return [], 200
+    return _decode_dukascopy_bi5(payload, int(hour_dt.timestamp()), divisor), 200
 
 
 def sync_dukascopy_1m(
@@ -870,7 +1087,7 @@ def sync_dukascopy_1m(
     canon = canonical_symbol(symbol)
     dk_pair = _dukascopy_pair(canon)
     divisor = _dukascopy_divisor(dk_pair)
-    base_url = getattr(settings, 'DUKASCOPY_DATAFEED_URL', 'https://datafeed.dukascopy.com/datafeed').rstrip('/')
+    base_url = _ensure_https_url(getattr(settings, 'DUKASCOPY_DATAFEED_URL', 'https://datafeed.dukascopy.com/datafeed').rstrip('/'))
 
     start_dt = parse_date_to_utc(start_date, end_of_day=False).replace(minute=0, second=0, microsecond=0)
     raw_end = parse_date_to_utc(end_date, end_of_day=True) if end_date else datetime.now(tz=dt_timezone.utc)
@@ -934,18 +1151,25 @@ def import_csv_to_archive(symbol: str, content: str, base_tf: str = '1min', sour
 def _aggregate_exness_tick_zip_file_to_1m(zip_path: Path, start_ts: int, end_ts: int) -> list[dict]:
     """Stream an Exness tick ZIP from disk into DuckDB and aggregate Bid ticks to 1m OHLCV."""
     duckdb, _, _ = _import_duckdb_pyarrow()
+    zip_size = zip_path.stat().st_size
+    if zip_size > MAX_EXNESS_DOWNLOAD_BYTES:
+        raise MarketDataError('Exness tick ZIP exceeded maximum allowed download size.')
     with tempfile.TemporaryDirectory() as tmpdir:
         csv_path = Path(tmpdir) / 'ticks.csv'
-        with zipfile.ZipFile(zip_path) as zf:
-            csv_names = [n for n in zf.namelist() if n.lower().endswith('.csv')]
-            if not csv_names:
-                return []
-            with zf.open(csv_names[0]) as src, csv_path.open('wb') as dst:
-                while True:
-                    chunk = src.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    dst.write(chunk)
+        try:
+            with zipfile.ZipFile(zip_path) as zf:
+                csv_info = _validate_single_csv_zip(zf)
+                with csv_path.open('wb') as dst:
+                    _stream_zip_member_to_writer(
+                        zf,
+                        csv_info,
+                        dst.write,
+                        compressed_size_actual=zip_size,
+                        max_uncompressed=MAX_EXNESS_UNCOMPRESSED_BYTES,
+                        max_ratio=MAX_ARCHIVE_ZIP_RATIO,
+                    )
+        except zipfile.BadZipFile as exc:
+            raise MarketDataError('Exness tick ZIP archive is invalid or corrupted.') from exc
 
         con = duckdb.connect()
         try:
@@ -1010,35 +1234,54 @@ def sync_exness_ticks_1m(
     if end_dt < start_dt:
         raise MarketDataError('end_date must be after start_date.')
 
-    base_url = getattr(settings, 'EXNESS_TICKS_BASE_URL', 'https://ticks.ex2archive.com').rstrip('/')
+    base_url = _ensure_https_url(getattr(settings, 'EXNESS_TICKS_BASE_URL', 'https://ticks.ex2archive.com').rstrip('/'))
     start_ts = int(start_dt.timestamp())
     end_ts = int(end_dt.timestamp())
     collected: list[dict] = []
 
     with tempfile.TemporaryDirectory() as tmpdir:
         for y, m in _iter_months(start_dt, end_dt):
-            url = f'{base_url}/ticks/{ex_sym}/{y:04d}/{m:02d}/Exness_{ex_sym}_{y:04d}_{m:02d}.zip'
+            url = _ensure_https_url(f'{base_url}/ticks/{ex_sym}/{y:04d}/{m:02d}/Exness_{ex_sym}_{y:04d}_{m:02d}.zip')
             zpath = Path(tmpdir) / f'{ex_sym}_{y:04d}_{m:02d}.zip'
             downloaded = False
             for attempt in range(2):
+                resp = None
                 try:
-                    with requests.get(url, stream=True, timeout=(15, 120)) as resp:
-                        if resp.status_code == 404:
-                            break
-                        if resp.status_code != 200:
-                            if attempt == 0:
-                                continue
-                            break
-                        with zpath.open('wb') as dst:
-                            for chunk in resp.iter_content(chunk_size=1024 * 1024):
-                                if chunk:
-                                    dst.write(chunk)
-                        downloaded = True
+                    resp = requests.get(url, stream=True, timeout=(15, 120), allow_redirects=False)
+                    if resp.status_code == 404:
                         break
+                    if resp.status_code != 200:
+                        if attempt == 0:
+                            continue
+                        break
+                    cl = resp.headers.get('Content-Length') if hasattr(resp, 'headers') and resp.headers else None
+                    if cl is not None:
+                        try:
+                            if int(cl) > MAX_EXNESS_DOWNLOAD_BYTES:
+                                raise MarketDataError('Exness tick download exceeded 100 MB limit.')
+                        except (TypeError, ValueError):
+                            pass
+                    written = 0
+                    with zpath.open('wb') as dst:
+                        for chunk in resp.iter_content(chunk_size=1024 * 1024):
+                            if not chunk:
+                                continue
+                            written += len(chunk)
+                            if written > MAX_EXNESS_DOWNLOAD_BYTES:
+                                raise MarketDataError('Exness tick download exceeded 100 MB limit.')
+                            dst.write(chunk)
+                    downloaded = True
+                    break
+                except MarketDataError:
+                    zpath.unlink(missing_ok=True)
+                    raise
                 except requests.RequestException:
                     zpath.unlink(missing_ok=True)
                     if attempt == 1:
                         break
+                finally:
+                    if resp is not None:
+                        resp.close()
             if not downloaded or not zpath.exists() or zpath.stat().st_size < 4:
                 continue
             with zpath.open('rb') as check:

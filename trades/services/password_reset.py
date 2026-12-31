@@ -10,7 +10,6 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
-from django.db.models import F
 from django.utils import timezone
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
@@ -46,7 +45,7 @@ def resolve_frontend_base_url(origin_header: Optional[str] = None) -> str:
         return candidate
 
     for pattern in getattr(settings, 'CORS_ALLOWED_ORIGIN_REGEXES', []):
-        if re.match(pattern, candidate):
+        if re.fullmatch(pattern, candidate):
             return candidate
 
     return default_url
@@ -107,18 +106,19 @@ def verify_reset_credentials(
     email: Optional[str] = None,
     code: Optional[str] = None,
 ) -> PasswordResetToken:
-    """Verify either a URL reset token OR an (email, 6-digit OTP) pair."""
+    """Verify either a URL reset token OR an (email, 6-digit OTP) pair atomically."""
     now = timezone.now()
 
     if token:
         token_hash = _hash_secret(token.strip())
-        record = PasswordResetToken.objects.select_related('user').filter(
-            token_hash=token_hash,
-            used=False,
-        ).first()
-        if record is None or record.expires_at <= now or record.attempts >= MAX_OTP_ATTEMPTS:
-            raise PasswordResetError("This password reset link is invalid or has expired.")
-        return record
+        with transaction.atomic():
+            record = PasswordResetToken.objects.select_for_update().select_related('user').filter(
+                token_hash=token_hash,
+                used=False,
+            ).first()
+            if record is None or record.expires_at <= now or record.attempts >= MAX_OTP_ATTEMPTS:
+                raise PasswordResetError("This password reset link is invalid or has expired.")
+            return record
 
     normalized_email = (email or '').strip()
     normalized_code = (code or '').strip()
@@ -129,35 +129,41 @@ def verify_reset_credentials(
     if user is None:
         raise PasswordResetError("Invalid or expired security code.")
 
-    record = PasswordResetToken.objects.select_related('user').filter(
-        user=user,
-        used=False,
-        expires_at__gt=now,
-    ).order_by('-created_at').first()
+    error_msg: Optional[str] = None
+    verified_record: Optional[PasswordResetToken] = None
+    with transaction.atomic():
+        record = PasswordResetToken.objects.select_for_update().select_related('user').filter(
+            user=user,
+            used=False,
+            expires_at__gt=now,
+        ).order_by('-created_at').first()
 
-    if record is None:
-        raise PasswordResetError("Invalid or expired security code.")
-
-    if record.attempts >= MAX_OTP_ATTEMPTS:
-        record.used = True
-        record.save(update_fields=['used'])
-        raise PasswordResetError("Too many failed attempts. Please request a new reset code.")
-
-    expected_hash = record.code_hash
-    provided_hash = _hash_secret(normalized_code)
-    if not hmac.compare_digest(expected_hash, provided_hash):
-        PasswordResetToken.objects.filter(pk=record.pk).update(attempts=F('attempts') + 1)
-        record.refresh_from_db(fields=['attempts'])
-        if record.attempts >= MAX_OTP_ATTEMPTS:
+        if record is None:
+            error_msg = "Invalid or expired security code."
+        elif record.attempts >= MAX_OTP_ATTEMPTS:
             record.used = True
             record.save(update_fields=['used'])
-            raise PasswordResetError("Too many failed attempts. Please request a new reset code.")
-        raise PasswordResetError("Invalid or expired security code.")
+            error_msg = "Too many failed attempts. Please request a new reset code."
+        else:
+            expected_hash = record.code_hash
+            provided_hash = _hash_secret(normalized_code)
+            if not hmac.compare_digest(expected_hash, provided_hash):
+                record.attempts += 1
+                if record.attempts >= MAX_OTP_ATTEMPTS:
+                    record.used = True
+                    record.save(update_fields=['attempts', 'used'])
+                    error_msg = "Too many failed attempts. Please request a new reset code."
+                else:
+                    record.save(update_fields=['attempts'])
+                    error_msg = "Invalid or expired security code."
+            else:
+                verified_record = record
 
-    return record
+    if error_msg is not None:
+        raise PasswordResetError(error_msg)
+    return verified_record
 
 
-@transaction.atomic
 def confirm_password_reset(
     *,
     new_password: str,
@@ -166,18 +172,23 @@ def confirm_password_reset(
     code: Optional[str] = None,
 ) -> User:
     """Validate new password, update user password, consume token, and revoke old auth tokens."""
+    # Verify outside the outer transaction so failed OTP attempts always commit cleanly.
     record = verify_reset_credentials(token=token, email=email, code=code)
     user = record.user
 
     validate_password(new_password, user=user)
 
-    user.set_password(new_password)
-    if not user.is_active:
-        user.is_active = True
-    user.save(update_fields=['password', 'is_active'])
+    with transaction.atomic():
+        locked = PasswordResetToken.objects.select_for_update().filter(pk=record.pk, used=False).first()
+        if locked is None or locked.expires_at <= timezone.now():
+            raise PasswordResetError("This password reset link is invalid or has expired.")
+        user.set_password(new_password)
+        if not user.is_active:
+            user.is_active = True
+        user.save(update_fields=['password', 'is_active'])
 
-    PasswordResetToken.objects.filter(user=user, used=False).update(used=True)
-    # Invalidate all active JWT refresh tokens across all devices after password reset
-    for outstanding in OutstandingToken.objects.filter(user=user):
-        BlacklistedToken.objects.get_or_create(token=outstanding)
+        PasswordResetToken.objects.filter(user=user, used=False).update(used=True)
+        # Invalidate all active JWT refresh tokens across all devices after password reset
+        for outstanding in OutstandingToken.objects.filter(user=user):
+            BlacklistedToken.objects.get_or_create(token=outstanding)
     return user

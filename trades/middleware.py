@@ -1,10 +1,12 @@
 import json
 import logging
+import re
 import threading
 import time
 import uuid
 
 _request_ctx = threading.local()
+_REQUEST_ID_RE = re.compile(r'^[A-Za-z0-9._-]{1,64}$')
 
 
 def get_current_request_id() -> str:
@@ -19,7 +21,7 @@ class RequestIdMiddleware:
 
     def __call__(self, request):
         incoming = (request.META.get('HTTP_X_REQUEST_ID') or '').strip()
-        request_id = incoming[:64] if incoming else uuid.uuid4().hex
+        request_id = incoming if _REQUEST_ID_RE.fullmatch(incoming) else uuid.uuid4().hex
         request.request_id = request_id
         _request_ctx.request_id = request_id
         start = time.monotonic()

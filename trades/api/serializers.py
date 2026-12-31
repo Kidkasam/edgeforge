@@ -1,9 +1,12 @@
+import io
+import os
 from decimal import Decimal
 from zoneinfo import available_timezones
 
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from PIL import Image, UnidentifiedImageError
 from rest_framework import serializers
 
@@ -24,11 +27,19 @@ from ..models import (
     UserProfile,
     UserSubscription,
 )
+from ..services.notifications import _is_safe_webhook_url
 from ..services.pnl import requires_quote_conversion
 
 MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024
+MAX_IMAGE_PIXELS = 25_000_000
 ALLOWED_IMAGE_FORMATS = {'JPEG', 'PNG', 'WEBP'}
 ALLOWED_IMAGE_CONTENT_TYPES = {'image/jpeg', 'image/png', 'image/webp'}
+_FORMAT_TO_META = {
+    'JPEG': ('.jpg', 'image/jpeg'),
+    'PNG': ('.png', 'image/png'),
+    'WEBP': ('.webp', 'image/webp'),
+}
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
 
 class UserRegisterSerializer(serializers.ModelSerializer):
@@ -113,8 +124,10 @@ class UserProfileUpdateSerializer(serializers.Serializer):
 
     def validate_alert_webhook_url(self, value):
         cleaned = (value or '').strip()
-        if cleaned and not cleaned.startswith('https://'):
-            raise serializers.ValidationError("Webhook URL must use HTTPS.")
+        if cleaned and not _is_safe_webhook_url(cleaned):
+            raise serializers.ValidationError(
+                "Webhook URL must use HTTPS on port 443 and resolve strictly to public IP addresses."
+            )
         return cleaned
 
     def validate_email(self, value):
@@ -276,16 +289,40 @@ def _validate_image_upload(file):
 
     try:
         pos = file.tell()
-        img = Image.open(file)
-        img.verify()
-        if img.format not in ALLOWED_IMAGE_FORMATS:
+        with Image.open(file) as img:
+            img.verify()
+            detected_format = img.format
+        if detected_format not in ALLOWED_IMAGE_FORMATS:
             raise serializers.ValidationError("Unsupported image format. Allowed: JPEG, PNG, WEBP.")
+
         file.seek(pos)
+        with Image.open(file) as img:
+            if (img.width * img.height) > MAX_IMAGE_PIXELS:
+                raise serializers.ValidationError("Image dimensions exceed maximum allowed pixel limit.")
+            img.load()
+            out_buf = io.BytesIO()
+            if detected_format == 'JPEG':
+                clean_img = img.convert('RGB') if img.mode not in ('RGB', 'L') else img
+                clean_img.save(out_buf, format='JPEG', quality=90)
+            elif detected_format == 'PNG':
+                clean_img = img.copy()
+                clean_img.save(out_buf, format='PNG')
+            else:
+                clean_img = img.copy()
+                clean_img.save(out_buf, format='WEBP', quality=90)
+
+        sanitized_bytes = out_buf.getvalue()
+        if len(sanitized_bytes) > MAX_SCREENSHOT_BYTES:
+            raise serializers.ValidationError("Screenshot file size must not exceed 5 MB.")
+
+        ext, mime = _FORMAT_TO_META[detected_format]
+        orig_stem = os.path.splitext(os.path.basename(getattr(file, 'name', '') or 'upload'))[0] or 'upload'
+        safe_stem = ''.join(ch for ch in orig_stem if ch.isalnum() or ch in ('-', '_'))[:60] or 'upload'
+        return SimpleUploadedFile(f'{safe_stem}{ext}', sanitized_bytes, content_type=mime)
     except serializers.ValidationError:
         raise
-    except (UnidentifiedImageError, OSError) as exc:
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError, ValueError) as exc:
         raise serializers.ValidationError("Uploaded file is not a valid image.") from exc
-    return file
 
 
 class TradeSerializer(serializers.ModelSerializer):

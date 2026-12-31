@@ -4,9 +4,12 @@ from decimal import Decimal
 import hashlib
 import hmac
 import io
+import json
 import secrets
+import time
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db.models import Q
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -16,7 +19,14 @@ from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
+
+MAX_ECONOMIC_CSV_BYTES = 2 * 1024 * 1024
+MAX_ECONOMIC_CSV_ROWS = 2000
+MAX_TRADE_IMPORT_BYTES = 10 * 1024 * 1024
+STRIPE_REPLAY_TOLERANCE_SECONDS = 300
+STRIPE_EVENT_TTL_SECONDS = 86400
 
 from ..cache import bump_user_analytics_cache
 from ..models import (
@@ -51,6 +61,20 @@ from .serializers import (
 
 def _hash_sync_key(raw_key: str) -> str:
     return hashlib.sha256(raw_key.encode('utf-8')).hexdigest()
+
+
+class BrokerWebhookThrottle(SimpleRateThrottle):
+    """Rate-limit broker webhook ingestion by hashed sync key (falling back to IP)."""
+
+    scope = 'broker_webhook'
+
+    def get_cache_key(self, request, view):
+        raw_key = (request.headers.get('X-EdgeForge-Sync-Key') or '').strip()
+        if raw_key:
+            ident = f'key_{_hash_sync_key(raw_key)[:32]}'
+        else:
+            ident = self.get_ident(request)
+        return self.cache_format % {'scope': self.scope, 'ident': ident}
 
 
 class MistakeTagViewSet(viewsets.ModelViewSet):
@@ -136,15 +160,29 @@ class EconomicEventViewSet(viewsets.ModelViewSet):
         raw_text = ''
         uploaded = request.FILES.get('file')
         if uploaded:
-            raw_text = uploaded.read().decode('utf-8', errors='replace')
+            if uploaded.size > MAX_ECONOMIC_CSV_BYTES:
+                return Response({'error': 'Economic event CSV must not exceed 2 MB.'}, status=status.HTTP_400_BAD_REQUEST)
+            raw_bytes = uploaded.read(MAX_ECONOMIC_CSV_BYTES + 1)
+            if len(raw_bytes) > MAX_ECONOMIC_CSV_BYTES:
+                return Response({'error': 'Economic event CSV must not exceed 2 MB.'}, status=status.HTTP_400_BAD_REQUEST)
+            raw_text = raw_bytes.decode('utf-8', errors='replace')
         else:
-            raw_text = str(request.data.get('content') or '')
+            raw_text = str(request.data.get('content') or '') if isinstance(request.data, dict) else ''
+            if len(raw_text.encode('utf-8')) > MAX_ECONOMIC_CSV_BYTES:
+                return Response({'error': 'Economic event CSV content must not exceed 2 MB.'}, status=status.HTTP_400_BAD_REQUEST)
         if not raw_text.strip():
             return Response({'error': 'Provide CSV file or content.'}, status=status.HTTP_400_BAD_REQUEST)
 
         reader = csv.DictReader(io.StringIO(raw_text.strip()))
-        created = 0
+        to_create = []
+        row_count = 0
         for row in reader:
+            row_count += 1
+            if row_count > MAX_ECONOMIC_CSV_ROWS:
+                return Response(
+                    {'error': f'Economic event CSV must not exceed {MAX_ECONOMIC_CSV_ROWS} rows.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             title = (row.get('title') or row.get('event') or '').strip()
             currency = (row.get('currency') or 'USD').strip().upper()[:10]
             impact = (row.get('impact') or 'HIGH').strip().upper()
@@ -159,7 +197,12 @@ class EconomicEventViewSet(viewsets.ModelViewSet):
                     dt = dt.replace(tzinfo=dt_timezone.utc)
             except ValueError:
                 continue
-            EconomicEvent.objects.create(
+            try:
+                buf_minutes = int(row.get('buffer_minutes') or 5)
+            except (TypeError, ValueError):
+                buf_minutes = 5
+            buf_minutes = max(0, min(1440, buf_minutes))
+            to_create.append(EconomicEvent(
                 user=request.user,
                 title=title[:160],
                 currency=currency,
@@ -168,10 +211,11 @@ class EconomicEventViewSet(viewsets.ModelViewSet):
                 forecast=(row.get('forecast') or '')[:40],
                 previous=(row.get('previous') or '')[:40],
                 actual=(row.get('actual') or '')[:40],
-                buffer_minutes=int(row.get('buffer_minutes') or 5),
-            )
-            created += 1
-        return Response({'created_count': created}, status=status.HTTP_201_CREATED)
+                buffer_minutes=buf_minutes,
+            ))
+        if to_create:
+            EconomicEvent.objects.bulk_create(to_create)
+        return Response({'created_count': len(to_create)}, status=status.HTTP_201_CREATED)
 
 
 class AlertNotificationViewSet(viewsets.ModelViewSet):
@@ -257,7 +301,7 @@ class BrokerWebhookIngestView(APIView):
 
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_scope = 'user'
+    throttle_classes = [BrokerWebhookThrottle]
 
     @extend_schema(request=OpenApiTypes.OBJECT, responses={201: TradeSerializer})
     def post(self, request):
@@ -273,10 +317,18 @@ class BrokerWebhookIngestView(APIView):
         if sync_key is None:
             return Response({'error': 'Invalid or revoked sync key.'}, status=status.HTTP_401_UNAUTHORIZED)
 
+        if not isinstance(request.data, dict):
+            return Response({'error': 'Request body must be a JSON object.'}, status=status.HTTP_400_BAD_REQUEST)
+
         payload = dict(request.data)
-        ticket = str(payload.get('external_ticket') or payload.get('ticket') or '').strip()[:100]
+        raw_ticket = payload.get('external_ticket') if payload.get('external_ticket') is not None else payload.get('ticket')
+        ticket = str(raw_ticket or '').strip()[:100]
         existing = (
-            Trade.objects.filter(user=sync_key.user, external_ticket=ticket).first()
+            Trade.objects.filter(
+                user=sync_key.user,
+                account=sync_key.account,
+                external_ticket=ticket,
+            ).first()
             if ticket
             else None
         )
@@ -332,19 +384,24 @@ class TradeCsvImportView(APIView):
 
     @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT})
     def post(self, request):
+        if not isinstance(request.data, dict):
+            return Response({'error': 'Request body must be a JSON object.'}, status=status.HTTP_400_BAD_REQUEST)
         source_format = str(request.data.get('source_format') or 'GENERIC').upper()
         dry_run_raw = request.data.get('dry_run', False)
         dry_run = str(dry_run_raw).lower() in ('true', '1', 'yes') if isinstance(dry_run_raw, str) else bool(dry_run_raw)
         account_id = request.data.get('account_id')
         account = None
         if account_id not in (None, '', 'null'):
-            account = TradingAccount.objects.filter(user=request.user, pk=account_id).first()
+            try:
+                parsed_account_id = int(account_id)
+            except (TypeError, ValueError):
+                return Response({'error': 'account_id must be a valid integer.'}, status=status.HTTP_400_BAD_REQUEST)
+            account = TradingAccount.objects.filter(user=request.user, pk=parsed_account_id).first()
             if account is None:
                 return Response({'error': 'Target trading account not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         column_mapping = request.data.get('column_mapping') or None
         if isinstance(column_mapping, str):
-            import json
             try:
                 column_mapping = json.loads(column_mapping)
             except ValueError:
@@ -352,26 +409,34 @@ class TradeCsvImportView(APIView):
 
         uploaded = request.FILES.get('file')
         if uploaded is not None:
-            if uploaded.size > 10 * 1024 * 1024:
+            if uploaded.size > MAX_TRADE_IMPORT_BYTES:
                 return Response({'error': 'Import file must not exceed 10 MB.'}, status=status.HTTP_400_BAD_REQUEST)
-            content = uploaded.read().decode('utf-8', errors='replace')
+            raw_bytes = uploaded.read(MAX_TRADE_IMPORT_BYTES + 1)
+            if len(raw_bytes) > MAX_TRADE_IMPORT_BYTES:
+                return Response({'error': 'Import file must not exceed 10 MB.'}, status=status.HTTP_400_BAD_REQUEST)
+            content = raw_bytes.decode('utf-8', errors='replace')
             filename = uploaded.name
         else:
             content = str(request.data.get('content') or '')
+            if len(content.encode('utf-8')) > MAX_TRADE_IMPORT_BYTES:
+                return Response({'error': 'Import content must not exceed 10 MB.'}, status=status.HTTP_400_BAD_REQUEST)
             filename = str(request.data.get('filename') or 'paste.csv')
 
         if not content.strip():
             return Response({'error': 'Upload a CSV/HTML statement file or paste statement rows.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        result = import_trades_from_text(
-            user=request.user,
-            content=content,
-            source_format=source_format,
-            account=account,
-            filename=filename,
-            column_mapping=column_mapping,
-            dry_run=dry_run,
-        )
+        try:
+            result = import_trades_from_text(
+                user=request.user,
+                content=content,
+                source_format=source_format,
+                account=account,
+                filename=filename,
+                column_mapping=column_mapping,
+                dry_run=dry_run,
+            )
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         if not dry_run and result.imported_count > 0:
             try:
@@ -428,6 +493,7 @@ class BillingStatusView(APIView):
 class StripeWebhookView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_scope = 'stripe_webhook'
 
     @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT})
     def post(self, request):
@@ -436,20 +502,43 @@ class StripeWebhookView(APIView):
             return Response({'error': 'Stripe billing webhooks are not enabled.'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
         sig_header = request.headers.get('Stripe-Signature', '')
-        timestamp = ''
-        v1_sig = ''
-        for part in sig_header.split(','):
+        timestamp_raw = ''
+        v1_sigs: list[str] = []
+        for raw_part in sig_header.split(','):
+            part = raw_part.strip()
             if part.startswith('t='):
-                timestamp = part[2:]
+                timestamp_raw = part[2:].strip()
             elif part.startswith('v1='):
-                v1_sig = part[3:]
+                sig_val = part[3:].strip()
+                if sig_val:
+                    v1_sigs.append(sig_val)
 
-        if not timestamp or not v1_sig:
+        if not timestamp_raw or not v1_sigs:
             return Response({'error': 'Missing Stripe-Signature components.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        signed_payload = f"{timestamp}.".encode('utf-8') + request.body
+        try:
+            timestamp_int = int(timestamp_raw)
+        except ValueError:
+            return Response({'error': 'Invalid Stripe-Signature timestamp.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if abs(int(time.time()) - timestamp_int) > STRIPE_REPLAY_TOLERANCE_SECONDS:
+            return Response({'error': 'Stripe-Signature timestamp outside replay tolerance.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        signed_payload = f"{timestamp_raw}.".encode('utf-8') + request.body
         expected = hmac.new(secret.encode('utf-8'), signed_payload, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, v1_sig):
+        if not any(hmac.compare_digest(expected, sig) for sig in v1_sigs):
             return Response({'error': 'Invalid webhook signature.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            event_payload = json.loads(request.body.decode('utf-8')) if request.body else {}
+        except (UnicodeDecodeError, ValueError):
+            return Response({'error': 'Invalid JSON webhook body.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if isinstance(event_payload, dict):
+            event_id = str(event_payload.get('id') or '').strip()
+            if event_id:
+                cache_key = f'edgeforge:stripe_evt:{hashlib.sha256(event_id.encode("utf-8")).hexdigest()[:32]}'
+                if not cache.add(cache_key, 1, timeout=STRIPE_EVENT_TTL_SECONDS):
+                    return Response({'received': True, 'duplicate': True}, status=status.HTTP_200_OK)
 
         return Response({'received': True})

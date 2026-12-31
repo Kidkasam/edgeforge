@@ -6,6 +6,7 @@ import io
 import json
 import os
 import tempfile
+import time
 
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -396,7 +397,7 @@ class TradeZillaPlatformTests(APITestCase):
 
         with override_settings(STRIPE_WEBHOOK_SECRET='whsec_test_123'):
             body = json.dumps({'type': 'checkout.session.completed'}).encode('utf-8')
-            ts = '1735689600'
+            ts = str(int(time.time()))
             bad = self.client.post('/api/v1/billing/stripe-webhook/', data=body, content_type='application/json', HTTP_STRIPE_SIGNATURE=f't={ts},v1=bad')
             self.assertEqual(bad.status_code, status.HTTP_400_BAD_REQUEST)
             sig = hmac.new(b'whsec_test_123', f'{ts}.'.encode('utf-8') + body, hashlib.sha256).hexdigest()

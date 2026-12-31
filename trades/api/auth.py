@@ -3,9 +3,12 @@ from datetime import timedelta
 import io
 import json
 import logging
+import re
+from urllib.parse import urlparse
 import uuid
 
 from django.conf import settings
+from django.core.cache import cache
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
@@ -88,6 +91,38 @@ def _clear_refresh_cookie(response: Response) -> None:
 def _blacklist_all_refresh_tokens(user: User) -> None:
     for outstanding in OutstandingToken.objects.filter(user=user):
         BlacklistedToken.objects.get_or_create(token=outstanding)
+
+
+def _is_allowed_cookie_origin(request) -> bool:
+    """Validate Origin (or Referer when Origin is absent) against trusted frontend origins."""
+    raw = (request.headers.get('Origin') or '').strip()
+    if not raw:
+        raw = (request.headers.get('Referer') or '').strip()
+    if not raw:
+        return True
+
+    parsed = urlparse(raw)
+    if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+        return False
+    candidate = f"{parsed.scheme}://{parsed.netloc}".rstrip('/')
+
+    allowed_origins = {o.rstrip('/') for o in getattr(settings, 'CORS_ALLOWED_ORIGINS', [])}
+    if candidate in allowed_origins:
+        return True
+
+    for pattern in getattr(settings, 'CORS_ALLOWED_ORIGIN_REGEXES', []):
+        if re.fullmatch(pattern, candidate):
+            return True
+    return False
+
+
+def _sanitize_csv_cell(value):
+    if value is None:
+        return ''
+    text = str(value)
+    if text and text[0] in ('=', '+', '-', '@', '\t', '\r'):
+        return "'" + text
+    return text
 
 
 def _issue_jwt_response(user: User, payload: dict, status_code: int = status.HTTP_200_OK) -> Response:
@@ -219,6 +254,9 @@ class RefreshTokenAPIView(APIView):
 
     @extend_schema(request=None, responses=RefreshResponseSerializer)
     def post(self, request):
+        if not _is_allowed_cookie_origin(request):
+            return Response({"error": "Origin not allowed."}, status=status.HTTP_403_FORBIDDEN)
+
         raw_refresh = request.COOKIES.get(settings.JWT_REFRESH_COOKIE_NAME)
         if not raw_refresh:
             return Response({"error": "Refresh token missing."}, status=status.HTTP_401_UNAUTHORIZED)
@@ -226,7 +264,11 @@ class RefreshTokenAPIView(APIView):
         serializer = TokenRefreshSerializer(data={'refresh': raw_refresh})
         try:
             serializer.is_valid(raise_exception=True)
-        except TokenError:
+        except (TokenError, AuthenticationFailed, User.DoesNotExist):
+            try:
+                RefreshToken(raw_refresh).blacklist()
+            except TokenError:
+                pass
             response = Response(
                 {"error": "Invalid or expired refresh session."},
                 status=status.HTTP_401_UNAUTHORIZED,
@@ -237,15 +279,27 @@ class RefreshTokenAPIView(APIView):
         data = dict(serializer.validated_data)
         new_refresh = data.pop('refresh', None)
         access_str = data['access']
-        username = ''
         token_payload = AccessToken(access_str)
         user_id = token_payload.get('user_id')
-        if user_id is not None:
-            user_obj = User.objects.filter(pk=user_id).only('username').first()
-            if user_obj is not None:
-                username = user_obj.username
+        user_obj = (
+            User.objects.filter(pk=user_id).only('username', 'is_active').first()
+            if user_id is not None
+            else None
+        )
+        if user_obj is None or not user_obj.is_active:
+            if new_refresh:
+                try:
+                    RefreshToken(new_refresh).blacklist()
+                except TokenError:
+                    pass
+            response = Response(
+                {"error": "Account is inactive or no longer exists."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+            _clear_refresh_cookie(response)
+            return response
 
-        response = Response({'access': access_str, 'username': username}, status=status.HTTP_200_OK)
+        response = Response({'access': access_str, 'username': user_obj.username}, status=status.HTTP_200_OK)
         if new_refresh:
             _set_refresh_cookie(response, new_refresh)
         return response
@@ -257,6 +311,9 @@ class LogoutAPIView(APIView):
 
     @extend_schema(request=None, responses=MessageResponseSerializer)
     def post(self, request):
+        if not _is_allowed_cookie_origin(request):
+            return Response({"error": "Origin not allowed."}, status=status.HTTP_403_FORBIDDEN)
+
         raw_refresh = request.COOKIES.get(settings.JWT_REFRESH_COOKIE_NAME)
         if raw_refresh:
             try:
@@ -265,15 +322,18 @@ class LogoutAPIView(APIView):
             except TokenError:
                 pass
 
-        try:
-            auth_result = JWTAuthentication().authenticate(request)
-            if auth_result is not None and auth_result[0].is_authenticated:
-                _blacklist_all_refresh_tokens(auth_result[0])
-        except (TokenError, AuthenticationFailed):
-            pass
+        raw_logout_all = request.data.get('logout_all') if isinstance(request.data, dict) else None
+        if raw_logout_all is None:
+            raw_logout_all = request.query_params.get('logout_all')
+        logout_all = str(raw_logout_all).lower() in ('true', '1', 'yes')
 
-        if request.user and request.user.is_authenticated:
-            _blacklist_all_refresh_tokens(request.user)
+        if logout_all:
+            try:
+                auth_result = JWTAuthentication().authenticate(request)
+                if auth_result is not None and auth_result[0].is_authenticated:
+                    _blacklist_all_refresh_tokens(auth_result[0])
+            except (TokenError, AuthenticationFailed):
+                pass
 
         logout(request)
         response = Response({"message": "Logged out successfully"}, status=status.HTTP_200_OK)
@@ -450,6 +510,13 @@ class ResendVerificationAPIView(APIView):
         if verification.verified:
             return Response({"message": "Email is already verified."})
 
+        cooldown_key = f'edgeforge:resend_verify:{user.id}'
+        if not cache.add(cooldown_key, 1, timeout=60):
+            return Response(
+                {"error": "Please wait 60 seconds before requesting another verification email."},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
         verification.token = str(uuid.uuid4())
         verification.expires_at = now + timedelta(hours=EMAIL_VERIFICATION_TTL_HOURS)
         verification.save(update_fields=['token', 'expires_at'])
@@ -560,7 +627,7 @@ class UserExportAPIView(APIView):
                 writer = csv.writer(_EchoBuffer())
                 yield writer.writerow(fieldnames)
                 for trade in trades_qs.iterator(chunk_size=500):
-                    yield writer.writerow([
+                    row = [
                         trade.id,
                         trade.trade_date,
                         trade.executed_at.isoformat() if trade.executed_at else '',
@@ -586,7 +653,8 @@ class UserExportAPIView(APIView):
                         trade.adherence_score if trade.adherence_score is not None else '',
                         trade.external_ticket or '',
                         trade.reflection or '',
-                    ])
+                    ]
+                    yield writer.writerow([_sanitize_csv_cell(c) for c in row])
 
             response = StreamingHttpResponse(csv_stream(), content_type='text/csv; charset=utf-8')
             response['Content-Disposition'] = 'attachment; filename="edgeforge_export.csv"'
