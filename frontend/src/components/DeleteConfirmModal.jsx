@@ -43,13 +43,13 @@ const DeleteConfirmModal = ({ isOpen, onClose, onConfirm, tradeName, isDeleting,
                     }}>
                         <AlertTriangle size={28} />
                     </div>
-                    <h2 id="delete-confirm-modal-title" style={{ fontSize: '1.4rem', fontWeight: '800', marginBottom: '0.5rem', letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>
-                        {title || 'Erase Ledger Record?'}
+                    <h2 id="delete-confirm-modal-title" style={{ fontSize: '1.2rem', fontWeight: '700', marginBottom: '0.45rem', letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>
+                        {title || 'Delete trade?'}
                     </h2>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', lineHeight: '1.55' }}>
+                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.86rem', lineHeight: '1.55' }}>
                         {description || (
                             <>
-                                You are about to permanently remove <strong style={{ color: 'var(--text-primary)' }}>{tradeName}</strong> from your sovereign ledger. This action cannot be reversed.
+                                This permanently removes <strong style={{ color: 'var(--text-primary)' }}>{tradeName}</strong> from your journal. This action cannot be undone.
                             </>
                         )}
                     </p>

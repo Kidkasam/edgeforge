@@ -282,7 +282,7 @@ export default function PropTradingCalendar({
                         <div className="prop-kpi-card-header">
                             <span className="prop-kpi-label">Month Net Return</span>
                             <span className={`prop-kpi-badge ${isMonthProfitable ? 'badge-pos' : 'badge-neg'}`}>
-                                {isMonthProfitable ? 'Alpha Phase' : 'Drawdown'}
+                                {isMonthProfitable ? 'Profitable' : 'In drawdown'}
                             </span>
                         </div>
                         <div className={`prop-kpi-val font-tabular ${isMonthProfitable ? 'text-pos' : 'text-neg'}`}>
@@ -807,7 +807,7 @@ export default function PropTradingCalendar({
                 }
                 .prop-win-progress-fill {
                     height: 100%;
-                    background: linear-gradient(90deg, #06b6d4, #10b981);
+                    background: var(--primary);
                     border-radius: 2px;
                 }
 

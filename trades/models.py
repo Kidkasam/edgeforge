@@ -567,6 +567,7 @@ class BacktestDataset(models.Model):
         ('TWELVE_DATA', 'Twelve Data'),
         ('BINANCE', 'Binance Public'),
         ('CSV', 'Uploaded CSV'),
+        ('ARCHIVE', 'Local Parquet Archive'),
     ]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='backtest_datasets')
@@ -621,6 +622,7 @@ class BacktestSession(models.Model):
     quote_to_account_rate = models.DecimalField(max_digits=16, decimal_places=6, default=Decimal('1.000000'))
     contract_size_override = models.DecimalField(max_digits=16, decimal_places=4, null=True, blank=True)
     cursor_index = models.PositiveIntegerField(default=50)
+    current_time = models.BigIntegerField(null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

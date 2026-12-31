@@ -417,10 +417,14 @@ LOGGING = {
 BILLING_ENABLED = os.getenv('BILLING_ENABLED', 'False').lower() in ('true', '1', 'yes')
 STRIPE_WEBHOOK_SECRET = os.getenv('STRIPE_WEBHOOK_SECRET', '')
 
-# Market Data Providers for FX Replay Backtesting (strictly server-side)
+# Market Data Providers & Local Parquet Archive for FX Replay Backtesting (strictly server-side)
 TWELVE_DATA_API_KEY = os.getenv('TWELVE_DATA_API_KEY', '').strip()
 TWELVE_DATA_BASE_URL = os.getenv('TWELVE_DATA_BASE_URL', 'https://api.twelvedata.com').rstrip('/')
 BINANCE_BASE_URL = os.getenv('BINANCE_BASE_URL', 'https://api.binance.com').rstrip('/')
+BINANCE_VISION_BASE_URL = os.getenv('BINANCE_VISION_BASE_URL', 'https://data.binance.vision').rstrip('/')
+EXNESS_TICKS_BASE_URL = os.getenv('EXNESS_TICKS_BASE_URL', 'https://ticks.ex2archive.com').rstrip('/')
+DUKASCOPY_DATAFEED_URL = os.getenv('DUKASCOPY_DATAFEED_URL', 'https://datafeed.dukascopy.com/datafeed').rstrip('/')
+MARKET_ARCHIVE_DIR = os.getenv('MARKET_ARCHIVE_DIR', str(BASE_DIR / 'market_archive')).strip()
 _sentry_dsn = os.getenv('SENTRY_DSN', '').strip()
 if _sentry_dsn and importlib.util.find_spec('sentry_sdk') is not None:
     import sentry_sdk

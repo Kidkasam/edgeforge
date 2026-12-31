@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { authService } from '../services/api';
 import { useAuth } from '../hooks/useAuth';
-import { ArrowRight, User, Mail, Lock, Eye, EyeOff, AlertCircle, Shield } from 'lucide-react';
+import { ArrowRight, User, Mail, Lock, Eye, EyeOff, AlertCircle } from 'lucide-react';
 import Logo from '../components/Logo';
 import PasswordStrengthBar from '../components/PasswordStrengthBar';
 
@@ -11,7 +11,7 @@ const Register = () => {
         username: '',
         email: '',
         password: '',
-        confirmPassword: ''
+        confirmPassword: '',
     });
     const [showPassword, setShowPassword] = useState(false);
     const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -30,7 +30,7 @@ const Register = () => {
         setLoading(true);
 
         if (formData.password !== formData.confirmPassword) {
-            setError('Verification tokens do not match.');
+            setError('Passwords do not match.');
             setLoading(false);
             return;
         }
@@ -39,21 +39,21 @@ const Register = () => {
             const res = await authService.register({
                 username: formData.username,
                 email: formData.email,
-                password: formData.password
+                password: formData.password,
             });
-            if (res.data?.token) {
-                setAuthSession(res.data.token, res.data.username || formData.username);
+            if (res?.access) {
+                setAuthSession(res.access, res.username || formData.username);
                 navigate('/');
             } else {
                 navigate('/login');
             }
         } catch (err) {
             console.error('Registration error:', err);
-            let errorMsg = 'Access forging failed.';
+            let errorMsg = 'Unable to create account.';
             if (err.response && err.response.data) {
                 errorMsg = typeof err.response.data === 'object'
                     ? Object.entries(err.response.data).map(([key, val]) => `${key}: ${val}`).join(', ')
-                    : err.response.data;
+                    : String(err.response.data);
             }
             setError(errorMsg);
         } finally {
@@ -63,178 +63,111 @@ const Register = () => {
 
     return (
         <div className="auth-page-container">
-            <div className="glass-card auth-card">
-                <div style={{ textAlign: 'center', marginBottom: '2.5rem' }}>
-                    <div style={{ display: 'inline-flex', marginBottom: '1.25rem' }}>
-                        <Logo size={42} />
+            <div className="auth-card">
+                <div className="auth-header">
+                    <div className="auth-logo-wrap">
+                        <Logo size={36} />
                     </div>
-                    <div style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.4rem',
-                        margin: '0 auto 1rem auto',
-                        padding: '0.25rem 0.65rem',
-                        borderRadius: 'var(--radius-sm)',
-                        background: 'var(--accent-glow)',
-                        color: 'var(--accent-light)',
-                        fontSize: '0.72rem',
-                        fontWeight: '700',
-                        letterSpacing: '0.05em',
-                        textTransform: 'uppercase'
-                    }}>
-                        <Shield size={13} /> Account Registration
-                    </div>
-                    <h2 style={{
-                        fontSize: '2rem',
-                        fontWeight: '900',
-                        letterSpacing: '-0.04em',
-                        marginBottom: '0.4rem',
-                        color: 'var(--text-primary)'
-                    }}>
-                        Forge Access
-                    </h2>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
-                        Begin your sovereign performance optimization.
-                    </p>
+                    <h1 className="auth-title">Create account</h1>
+                    <p className="auth-subtitle">Start tracking trades and prop-firm risk limits.</p>
                 </div>
 
                 {error && (
-                    <div style={{
-                        background: 'var(--danger-bg)',
-                        border: '1px solid rgba(244, 63, 94, 0.3)',
-                        color: 'var(--danger)',
-                        padding: '0.85rem 1rem',
-                        borderRadius: 'var(--radius-md)',
-                        marginBottom: '1.75rem',
-                        fontSize: '0.84rem',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.5rem',
-                        fontWeight: '600'
-                    }}>
-                        <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                    <div className="auth-error" role="alert">
+                        <AlertCircle size={15} className="auth-error-icon" />
                         <span>{error}</span>
                     </div>
                 )}
 
                 <form onSubmit={handleSubmit}>
                     <div className="input-group">
-                        <User size={17} style={{ position: 'absolute', left: '1.15rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 1 }} />
+                        <User size={16} className="auth-input-icon" />
                         <input
-                            className="input-field"
+                            className="input-field auth-input-padded"
                             name="username"
                             type="text"
-                            placeholder="Trader Handle / Username"
+                            placeholder="Username"
+                            aria-label="Username"
                             value={formData.username}
                             onChange={handleChange}
                             required
-                            style={{ paddingLeft: '3rem', marginBottom: 0 }}
                         />
                     </div>
 
                     <div className="input-group">
-                        <Mail size={17} style={{ position: 'absolute', left: '1.15rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 1 }} />
+                        <Mail size={16} className="auth-input-icon" />
                         <input
-                            className="input-field"
+                            className="input-field auth-input-padded"
                             name="email"
                             type="email"
-                            placeholder="Institutional Email"
+                            placeholder="Email address"
+                            aria-label="Email address"
                             value={formData.email}
                             onChange={handleChange}
                             required
-                            style={{ paddingLeft: '3rem', marginBottom: 0 }}
                         />
                     </div>
 
                     <div className="input-group">
-                        <Lock size={17} style={{ position: 'absolute', left: '1.15rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 1 }} />
+                        <Lock size={16} className="auth-input-icon" />
                         <input
-                            className="input-field"
+                            className="input-field auth-input-pw"
                             name="password"
                             type={showPassword ? 'text' : 'password'}
-                            placeholder="Encryption Password"
+                            placeholder="Password"
+                            aria-label="Password"
                             value={formData.password}
                             onChange={handleChange}
                             required
-                            style={{ paddingLeft: '3rem', paddingRight: '3rem', marginBottom: 0 }}
                         />
                         <button
                             type="button"
                             onClick={() => setShowPassword(!showPassword)}
-                            style={{
-                                position: 'absolute',
-                                right: '1rem',
-                                top: '50%',
-                                transform: 'translateY(-50%)',
-                                background: 'transparent',
-                                border: 'none',
-                                color: 'var(--text-muted)',
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                padding: 0
-                            }}
+                            className="auth-pw-toggle"
+                            aria-label={showPassword ? 'Hide password' : 'Show password'}
                         >
-                            {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                            {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
                         </button>
                     </div>
 
                     <PasswordStrengthBar password={formData.password} />
 
-                    <div className="input-group" style={{ marginBottom: '2rem' }}>
-                        <Lock size={17} style={{ position: 'absolute', left: '1.15rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', zIndex: 1 }} />
+                    <div className="input-group">
+                        <Lock size={16} className="auth-input-icon" />
                         <input
-                            className="input-field"
+                            className="input-field auth-input-pw"
                             name="confirmPassword"
                             type={showConfirmPassword ? 'text' : 'password'}
-                            placeholder="Confirm Password"
+                            placeholder="Confirm password"
+                            aria-label="Confirm password"
                             value={formData.confirmPassword}
                             onChange={handleChange}
                             required
-                            style={{ paddingLeft: '3rem', paddingRight: '3rem', marginBottom: 0 }}
                         />
                         <button
                             type="button"
                             onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                            style={{
-                                position: 'absolute',
-                                right: '1rem',
-                                top: '50%',
-                                transform: 'translateY(-50%)',
-                                background: 'transparent',
-                                border: 'none',
-                                color: 'var(--text-muted)',
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                padding: 0
-                            }}
+                            className="auth-pw-toggle"
+                            aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
                         >
-                            {showConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                            {showConfirmPassword ? <EyeOff size={15} /> : <Eye size={15} />}
                         </button>
                     </div>
 
                     <button
                         type="submit"
                         disabled={loading}
-                        className="btn btn-primary"
-                        style={{
-                            width: '100%',
-                            padding: '0.9rem',
-                            fontSize: '0.95rem',
-                            opacity: loading ? 0.7 : 1,
-                            borderRadius: 'var(--radius-md)'
-                        }}
+                        className="btn btn-primary auth-submit-btn"
                     >
-                        {loading ? 'Initializing Node...' : 'Initialize Node'} <ArrowRight size={17} />
+                        {loading ? 'Creating account...' : 'Get started'} <ArrowRight size={15} />
                     </button>
                 </form>
 
-                <div style={{ marginTop: '2.5rem', textAlign: 'center', borderTop: '1px solid var(--border-color)', paddingTop: '1.5rem' }}>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem' }}>
-                        <span>Already have access?</span>
-                        <Link to="/login" style={{ color: 'var(--primary-light)', fontWeight: '700', textDecoration: 'none', display: 'inline-block', padding: '0.25rem 0.65rem' }}>
-                            Login to Node
+                <div className="auth-footer">
+                    <p className="auth-footer-copy">
+                        <span>Already have an account?</span>
+                        <Link to="/login" className="auth-link">
+                            Sign in
                         </Link>
                     </p>
                 </div>

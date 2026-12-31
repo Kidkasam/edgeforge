@@ -1,15 +1,18 @@
 import csv
-from datetime import datetime, timezone as dt_timezone
+from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal, InvalidOperation
 import io
 import re
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import transaction
 import requests
 
 from ..models import BacktestCandle, BacktestDataset
+
+NY_TZ = ZoneInfo('America/New_York')
 
 TIMEFRAME_SECONDS = {
     '1min': 60,
@@ -19,6 +22,7 @@ TIMEFRAME_SECONDS = {
     '1h': 3600,
     '4h': 14400,
     '1day': 86400,
+    '1week': 604800,
 }
 
 TWELVE_DATA_INTERVALS = {
@@ -29,6 +33,7 @@ TWELVE_DATA_INTERVALS = {
     '1h': '1h',
     '4h': '4h',
     '1day': '1day',
+    '1week': '1week',
 }
 
 BINANCE_INTERVALS = {
@@ -39,10 +44,90 @@ BINANCE_INTERVALS = {
     '1h': '1h',
     '4h': '4h',
     '1day': '1d',
+    '1week': '1w',
 }
 
 KNOWN_FIAT_OR_METAL = ('USD', 'EUR', 'GBP', 'JPY', 'AUD', 'NZD', 'CAD', 'CHF', 'XAU', 'XAG', 'XPT', 'XPD')
 CRYPTO_QUOTES = ('USDT', 'USDC', 'BUSD', 'FDUSD')
+CRYPTO_BASES = ('BTC', 'ETH', 'SOL', 'XRP', 'BNB', 'ADA', 'DOG', 'DOGE', 'DOT', 'AVAX', 'LTC', 'LINK', 'MATIC', 'SUI')
+
+
+def is_fx_or_metal_symbol(symbol: str, provider: str = '') -> bool:
+    """Return True for spot FX and precious-metal pairs (e.g. EUR/USD, XAU/USD, GBPJPY).
+
+    Crypto pairs (24/7) and equities/ETFs return False so their session schedules remain intact.
+    """
+    prov = (provider or '').upper().strip()
+    if prov in ('BINANCE', 'BINANCE_VISION'):
+        return False
+    compact = (symbol or '').upper().strip().replace(' ', '').replace('/', '').replace('-', '').replace('_', '')
+    if not compact:
+        return False
+    if any(compact.endswith(q) and len(compact) > len(q) for q in CRYPTO_QUOTES):
+        return False
+    if len(compact) == 6 and compact[:3] in KNOWN_FIAT_OR_METAL and compact[3:] in KNOWN_FIAT_OR_METAL:
+        return True
+    if compact.endswith('USD') and compact[:-3] in CRYPTO_BASES:
+        return False
+    return False
+
+
+def is_fx_market_open(unix_ts: int) -> bool:
+    """Return True when global spot FX (OANDA / NY-close schedule) is open.
+
+    Closed: Friday 17:00 America/New_York through Sunday 17:00 America/New_York,
+    plus Christmas (Dec 24 17:00 ET – Dec 25 17:00 ET) and New Year (Dec 31 17:00 ET – Jan 1 17:00 ET).
+    """
+    dt_ny = datetime.fromtimestamp(int(unix_ts), tz=NY_TZ)
+    wd = dt_ny.weekday()
+    hr = dt_ny.hour
+    if wd == 5:
+        return False
+    if wd == 4 and hr >= 17:
+        return False
+    if wd == 6 and hr < 17:
+        return False
+    if (dt_ny.month == 12 and dt_ny.day == 24 and hr >= 17) or (dt_ny.month == 12 and dt_ny.day == 25 and hr < 17):
+        return False
+    if (dt_ny.month == 12 and dt_ny.day == 31 and hr >= 17) or (dt_ny.month == 1 and dt_ny.day == 1 and hr < 17):
+        return False
+    return True
+
+
+def filter_fx_market_hours(candles: list[dict], symbol: str, provider: str = '') -> list[dict]:
+    """Strip off-hours weekend/holiday indicative quotes from spot FX and metal candles."""
+    if not candles or not is_fx_or_metal_symbol(symbol, provider):
+        return candles
+    return [c for c in candles if is_fx_market_open(int(c['time']))]
+
+
+def session_bucket_start(unix_ts: int, timeframe: str, symbol: str = '', provider: str = '') -> int:
+    """Return canonical bucket open timestamp (UTC epoch seconds).
+
+    Spot FX/metals align 4h/1day/1week buckets to 17:00 America/New_York (OANDA / TradingView NY close,
+    yielding 5 daily bars per week). Crypto and other instruments align to 00:00 UTC (Monday for 1week).
+    """
+    tf = normalize_timeframe(timeframe)
+    ts = int(unix_ts)
+    tf_sec = TIMEFRAME_SECONDS.get(tf, 900)
+    if not is_fx_or_metal_symbol(symbol, provider) or tf_sec <= 3600:
+        if tf == '1week':
+            return ((ts + 259200) // 604800) * 604800 - 259200
+        return (ts // tf_sec) * tf_sec
+
+    dt_ny = datetime.fromtimestamp(ts, tz=NY_TZ)
+    # Shift by +7h so 17:00 America/New_York maps to 00:00 of the trading session date
+    shifted = datetime(dt_ny.year, dt_ny.month, dt_ny.day, dt_ny.hour, dt_ny.minute, dt_ny.second) + timedelta(hours=7)
+    if tf == '4h':
+        b_shift = datetime(shifted.year, shifted.month, shifted.day, (shifted.hour // 4) * 4)
+    elif tf == '1day':
+        b_shift = datetime(shifted.year, shifted.month, shifted.day)
+    elif tf == '1week':
+        mon = shifted - timedelta(days=shifted.weekday())
+        b_shift = datetime(mon.year, mon.month, mon.day)
+    else:
+        return (ts // tf_sec) * tf_sec
+    return int((b_shift - timedelta(hours=7)).replace(tzinfo=NY_TZ).timestamp())
 
 
 class MarketDataError(Exception):
@@ -59,6 +144,7 @@ def normalize_timeframe(tf: str) -> str:
         '1h': '1h', '60m': '1h', 'h1': '1h',
         '4h': '4h', '240m': '4h', 'h4': '4h',
         '1d': '1day', 'd1': '1day', 'd': '1day', '1day': '1day',
+        '1w': '1week', 'w1': '1week', 'w': '1week', '1week': '1week',
     }
     return aliases.get(cleaned, '15min')
 
@@ -122,7 +208,17 @@ def _parse_iso_to_unix(value: str) -> Optional[int]:
         except ValueError:
             pass
 
-    for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M', '%Y-%m-%d', '%Y.%m.%d %H:%M:%S', '%Y.%m.%d %H:%M', '%d.%m.%Y %H:%M:%S'):
+    for fmt in (
+        '%Y-%m-%d %H:%M:%S',
+        '%Y-%m-%d %H:%M',
+        '%Y-%m-%d',
+        '%Y.%m.%d %H:%M:%S',
+        '%Y.%m.%d %H:%M',
+        '%d.%m.%Y %H:%M:%S.%f',
+        '%d.%m.%Y %H:%M:%S',
+        '%Y%m%d %H%M%S',
+        '%Y%m%d %H%M',
+    ):
         try:
             dt = datetime.strptime(txt, fmt).replace(tzinfo=dt_timezone.utc)
             return int(dt.timestamp())
@@ -131,6 +227,13 @@ def _parse_iso_to_unix(value: str) -> Optional[int]:
     return None
 
 
+def _parse_ny_to_unix(value: str) -> Optional[int]:
+    """Parse a naive America/New_York timestamp (handles EST/EDT DST automatically) into UTC epoch seconds."""
+    ts_as_utc = _parse_iso_to_unix(value)
+    if ts_as_utc is None:
+        return None
+    dt_naive = datetime.fromtimestamp(ts_as_utc, tz=dt_timezone.utc).replace(tzinfo=None)
+    return int(dt_naive.replace(tzinfo=NY_TZ).timestamp())
 def _to_dec(val, fallback: Decimal = Decimal('0')) -> Decimal:
     try:
         return Decimal(str(val).strip())
@@ -191,8 +294,9 @@ def fetch_twelve_data_candles(
             'volume': _to_dec(row.get('volume')),
         })
     candles.sort(key=lambda c: c['time'])
+    candles = filter_fx_market_hours(candles, td_symbol, 'TWELVE_DATA')
     if not candles:
-        raise MarketDataError(f'No candles returned by Twelve Data for {td_symbol} ({tf}).')
+        raise MarketDataError(f'No market-session candles returned by Twelve Data for {td_symbol} ({tf}).')
     return td_symbol, candles
 
 
@@ -264,22 +368,39 @@ def search_symbols(query: str) -> list[dict]:
     """Search symbols via Twelve Data when configured, falling back to curated cross-asset list."""
     q = (query or '').strip()
     curated = [
-        {'symbol': 'EUR/USD', 'instrument_name': 'Euro / US Dollar', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'GBP/USD', 'instrument_name': 'British Pound / US Dollar', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'USD/JPY', 'instrument_name': 'US Dollar / Japanese Yen', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'GBP/JPY', 'instrument_name': 'British Pound / Japanese Yen', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'EUR/JPY', 'instrument_name': 'Euro / Japanese Yen', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'XAU/USD', 'instrument_name': 'Gold Spot / US Dollar', 'instrument_type': 'Precious Metal', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'XAG/USD', 'instrument_name': 'Silver Spot / US Dollar', 'instrument_type': 'Precious Metal', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'USD/CAD', 'instrument_name': 'US Dollar / Canadian Dollar', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'AUD/USD', 'instrument_name': 'Australian Dollar / US Dollar', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'NZD/USD', 'instrument_name': 'New Zealand Dollar / US Dollar', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'USD/CHF', 'instrument_name': 'US Dollar / Swiss Franc', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
+        {'symbol': 'EUR/USD', 'instrument_name': 'Euro / US Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'GBP/USD', 'instrument_name': 'British Pound / US Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'USD/JPY', 'instrument_name': 'US Dollar / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'GBP/JPY', 'instrument_name': 'British Pound / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'EUR/JPY', 'instrument_name': 'Euro / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'AUD/USD', 'instrument_name': 'Australian Dollar / US Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'NZD/USD', 'instrument_name': 'New Zealand Dollar / US Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'USD/CAD', 'instrument_name': 'US Dollar / Canadian Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'USD/CHF', 'instrument_name': 'US Dollar / Swiss Franc', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'EUR/GBP', 'instrument_name': 'Euro / British Pound', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'EUR/AUD', 'instrument_name': 'Euro / Australian Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'GBP/AUD', 'instrument_name': 'British Pound / Australian Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'AUD/JPY', 'instrument_name': 'Australian Dollar / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'CAD/JPY', 'instrument_name': 'Canadian Dollar / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'CHF/JPY', 'instrument_name': 'Swiss Franc / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'EUR/CAD', 'instrument_name': 'Euro / Canadian Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'GBP/CAD', 'instrument_name': 'British Pound / Canadian Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'EUR/CHF', 'instrument_name': 'Euro / Swiss Franc', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'XAU/USD', 'instrument_name': 'Gold Spot / US Dollar', 'instrument_type': 'Metal', 'provider': 'EXNESS'},
+        {'symbol': 'XAG/USD', 'instrument_name': 'Silver Spot / US Dollar', 'instrument_type': 'Metal', 'provider': 'EXNESS'},
+        {'symbol': 'NAS100', 'instrument_name': 'Nasdaq 100 Index (Exness USTEC)', 'instrument_type': 'Index', 'provider': 'EXNESS'},
+        {'symbol': 'US30', 'instrument_name': 'Dow Jones 30 Index', 'instrument_type': 'Index', 'provider': 'EXNESS'},
+        {'symbol': 'SPX500', 'instrument_name': 'S&P 500 Index (Exness US500)', 'instrument_type': 'Index', 'provider': 'EXNESS'},
+        {'symbol': 'DE30', 'instrument_name': 'Germany DAX Index', 'instrument_type': 'Index', 'provider': 'EXNESS'},
+        {'symbol': 'BTCUSDT', 'instrument_name': 'Bitcoin / Tether (Binance Vision)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
+        {'symbol': 'ETHUSDT', 'instrument_name': 'Ethereum / Tether (Binance Vision)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
+        {'symbol': 'SOLUSDT', 'instrument_name': 'Solana / Tether (Binance Vision)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
+        {'symbol': 'XRPUSDT', 'instrument_name': 'Ripple / Tether (Binance Vision)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
+        {'symbol': 'BNBUSDT', 'instrument_name': 'BNB / Tether (Binance Vision)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
         {'symbol': 'SPY', 'instrument_name': 'SPDR S&P 500 ETF Trust', 'instrument_type': 'ETF', 'provider': 'TWELVE_DATA'},
         {'symbol': 'QQQ', 'instrument_name': 'Invesco QQQ Trust (Nasdaq-100)', 'instrument_type': 'ETF', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'BTCUSDT', 'instrument_name': 'Bitcoin / Tether (Binance)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
-        {'symbol': 'ETHUSDT', 'instrument_name': 'Ethereum / Tether (Binance)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
-        {'symbol': 'SOLUSDT', 'instrument_name': 'Solana / Tether (Binance)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
+        {'symbol': 'AAPL', 'instrument_name': 'Apple Inc.', 'instrument_type': 'Stock', 'provider': 'TWELVE_DATA'},
+        {'symbol': 'NVDA', 'instrument_name': 'NVIDIA Corporation', 'instrument_type': 'Stock', 'provider': 'TWELVE_DATA'},
     ]
     if not q:
         return curated
@@ -315,12 +436,12 @@ def search_symbols(query: str) -> list[dict]:
 
 
 def parse_ohlc_csv(content: str) -> list[dict]:
-    """Parse TradingView, generic CSV, or MT5 History Center OHLC text."""
+    """Parse TradingView, generic CSV, Dukascopy CSV, HistData Generic ASCII, or MT4/MT5 OHLC text."""
     raw = (content or '').strip().lstrip('\ufeff')
     if not raw:
         raise MarketDataError('CSV content is empty.')
 
-    first_line = raw.splitlines()[0]
+    first_line = raw.splitlines()[0].strip()
     if '\t' in first_line:
         delim = '\t'
     elif first_line.count(';') > first_line.count(','):
@@ -328,34 +449,76 @@ def parse_ohlc_csv(content: str) -> list[dict]:
     else:
         delim = ','
 
-    reader = csv.DictReader(io.StringIO(raw), delimiter=delim)
+    first_cells = [c.strip() for c in first_line.split(delim)]
+    has_header = any(re.search(r'[a-zA-Z]', cell) for cell in first_cells)
     candles_by_time: dict[int, dict] = {}
-    for row in reader:
-        norm = {str(k).strip().lower().strip('<>'): (v or '').strip() for k, v in row.items() if k is not None}
-        if 'date' in norm and 'time' in norm and norm['date'] and norm['time']:
-            ts = _parse_iso_to_unix(f"{norm['date']} {norm['time']}")
-        else:
-            raw_ts = norm.get('time') or norm.get('datetime') or norm.get('timestamp') or norm.get('date') or ''
-            ts = _parse_iso_to_unix(raw_ts)
-        if ts is None:
-            continue
 
-        o = _to_dec(norm.get('open'))
-        h = _to_dec(norm.get('high'))
-        low = _to_dec(norm.get('low'))
-        c = _to_dec(norm.get('close'))
-        vol = _to_dec(norm.get('tickvol') or norm.get('volume') or norm.get('vol') or '0')
-        if o <= 0 or h <= 0 or low <= 0 or c <= 0:
-            continue
+    if not has_header:
+        # Headerless HistData Generic ASCII (`YYYYMMDD HHMMSS;O;H;L;C;V`) or MT4/MT5 (`YYYY.MM.DD,HH:MM,O,H,L,C,V`).
+        # HistData FX files follow America/New_York 17:00 session open/close year-round (EST in winter, EDT in summer).
+        reader = csv.reader(io.StringIO(raw), delimiter=delim)
+        for cells in reader:
+            row = [c.strip() for c in cells]
+            if len(row) >= 7 and re.fullmatch(r'\d{4}[.\-/]\d{2}[.\-/]\d{2}', row[0]):
+                raw_ts = f'{row[0]} {row[1]}'
+                o, h, low, c = _to_dec(row[2]), _to_dec(row[3]), _to_dec(row[4]), _to_dec(row[5])
+                vol = _to_dec(row[6] or '0')
+                ts = _parse_ny_to_unix(raw_ts)
+            elif len(row) >= 5 and re.fullmatch(r'\d{8}\s+\d{4,6}', row[0]):
+                o, h, low, c = _to_dec(row[1]), _to_dec(row[2]), _to_dec(row[3]), _to_dec(row[4])
+                vol = _to_dec(row[5] if len(row) >= 6 else '0')
+                ts = _parse_ny_to_unix(row[0])
+            elif len(row) >= 5:
+                o, h, low, c = _to_dec(row[1]), _to_dec(row[2]), _to_dec(row[3]), _to_dec(row[4])
+                vol = _to_dec(row[5] if len(row) >= 6 else '0')
+                ts = _parse_iso_to_unix(row[0])
+            else:
+                continue
+            if ts is None or o <= 0 or h <= 0 or low <= 0 or c <= 0:
+                continue
+            candles_by_time[ts] = {
+                'time': ts,
+                'open': o,
+                'high': max(h, o, c, low),
+                'low': min(low, o, c, h),
+                'close': c,
+                'volume': max(vol, Decimal('0')),
+            }
+    else:
+        reader = csv.DictReader(io.StringIO(raw), delimiter=delim)
+        for row in reader:
+            norm = {str(k).strip().lower().strip('<>'): (v or '').strip() for k, v in row.items() if k is not None}
+            if 'date' in norm and 'time' in norm and norm['date'] and norm['time']:
+                ts = _parse_iso_to_unix(f"{norm['date']} {norm['time']}")
+            else:
+                raw_ts = (
+                    norm.get('time')
+                    or norm.get('gmt time')
+                    or norm.get('datetime')
+                    or norm.get('timestamp')
+                    or norm.get('date')
+                    or ''
+                )
+                ts = _parse_iso_to_unix(raw_ts)
+            if ts is None:
+                continue
 
-        candles_by_time[ts] = {
-            'time': ts,
-            'open': o,
-            'high': max(h, o, c, low),
-            'low': min(low, o, c, h),
-            'close': c,
-            'volume': max(vol, Decimal('0')),
-        }
+            o = _to_dec(norm.get('open'))
+            h = _to_dec(norm.get('high'))
+            low = _to_dec(norm.get('low'))
+            c = _to_dec(norm.get('close'))
+            vol = _to_dec(norm.get('tickvol') or norm.get('volume') or norm.get('vol') or '0')
+            if o <= 0 or h <= 0 or low <= 0 or c <= 0:
+                continue
+
+            candles_by_time[ts] = {
+                'time': ts,
+                'open': o,
+                'high': max(h, o, c, low),
+                'low': min(low, o, c, h),
+                'close': c,
+                'volume': max(vol, Decimal('0')),
+            }
 
     candles = sorted(candles_by_time.values(), key=lambda x: x['time'])
     if not candles:
@@ -406,17 +569,50 @@ def store_dataset_candles(
     return dataset
 
 
-def prepend_earlier_candles(session, count: int = 1000) -> int:
-    """Fetch older historical candles before dataset.start_time and shift session.cursor_index cleanly."""
-    dataset = session.dataset
-    if dataset.provider == 'CSV':
+def prepend_earlier_candles(session, count: int = 1500, target_timeframe: Optional[str] = None) -> int:
+    """Fetch older historical candles before dataset.start_time for any timeframe.
+
+    - For the session's base timeframe, shifts `session.cursor_index` forward by `added` so the replay stays anchored.
+    - For a separate MTF timeframe dataset, extends that cached dataset backward without shifting `session.cursor_index`.
+    """
+    base_dataset = session.dataset
+    if base_dataset.provider == 'CSV':
         raise MarketDataError('Upload a larger CSV file to add earlier history to a CSV dataset.')
+
+    base_tf = normalize_timeframe(session.base_timeframe)
+    tf = normalize_timeframe(target_timeframe or base_tf)
+    is_base = (tf == base_tf)
+
+    if is_base:
+        dataset = base_dataset
+    else:
+        dataset = BacktestDataset.objects.filter(
+            user=session.user,
+            provider=base_dataset.provider,
+            symbol=session.symbol,
+            timeframe=tf,
+        ).order_by('-candles_count', '-created_at').first()
+        if dataset is None:
+            # Initialize the MTF dataset up to the current replay candle first
+            cutoff_candle = BacktestCandle.objects.filter(dataset=base_dataset).order_by('time')[max(0, int(session.cursor_index)):max(0, int(session.cursor_index)) + 1]
+            cutoff_ts = cutoff_candle[0].time if cutoff_candle else base_dataset.end_time
+            if not cutoff_ts:
+                raise MarketDataError('Dataset has no timestamp anchor.')
+            end_dt_str = datetime.fromtimestamp(int(cutoff_ts), tz=dt_timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+            batch = max(250, min(5000, int(count or 1500)))
+            if base_dataset.provider == 'BINANCE':
+                _, fetched = fetch_binance_candles(session.symbol, tf, limit=batch, end_date=end_dt_str)
+            else:
+                _, fetched = fetch_twelve_data_candles(session.symbol, tf, outputsize=batch, end_date=end_dt_str)
+            dataset = _upsert_mtf_dataset(session.user, base_dataset.provider, session.symbol, tf, fetched)
+            return len(fetched) if dataset is not None else 0
+
     earliest_ts = dataset.start_time
     if not earliest_ts:
         raise MarketDataError('Dataset has no start timestamp.')
 
     end_dt_str = datetime.fromtimestamp(int(earliest_ts) - 1, tz=dt_timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
-    batch = max(100, min(5000, int(count or 1000)))
+    batch = max(100, min(5000, int(count or 1500)))
     if dataset.provider == 'BINANCE':
         _, fetched = fetch_binance_candles(dataset.symbol, dataset.timeframe, limit=batch, end_date=end_dt_str)
     else:
@@ -451,8 +647,9 @@ def prepend_earlier_candles(session, count: int = 1000) -> int:
             dataset.start_time = first_candle.time if first_candle else dataset.start_time
             dataset.candles_count = after_count
             dataset.save(update_fields=['start_time', 'candles_count'])
-            session.cursor_index = int(session.cursor_index) + added
-            session.save(update_fields=['cursor_index', 'updated_at'])
+            if is_base:
+                session.cursor_index = int(session.cursor_index) + added
+                session.save(update_fields=['cursor_index', 'updated_at'])
     return added
 
 
@@ -471,12 +668,15 @@ def fetch_or_get_dataset(
     norm_symbol = normalize_symbol_for_provider(symbol, resolved_provider)
 
     if not start_date and not end_date:
+        target_size = max(50, min(int(outputsize or 500), 5000))
+        # Spot FX feeds drop ~30% weekend/holiday bars after cleaning, so match cache proportionately
+        min_cached = int(target_size * 0.65) if is_fx_or_metal_symbol(norm_symbol, resolved_provider) else max(50, target_size - 5)
         cached = BacktestDataset.objects.filter(
             user=user,
             provider=resolved_provider,
             symbol=norm_symbol,
             timeframe=tf,
-            candles_count__gte=max(50, min(int(outputsize or 500), 5000) - 5),
+            candles_count__gte=min_cached,
         ).order_by('-created_at').first()
         if cached is not None:
             return cached, True
@@ -489,10 +689,14 @@ def fetch_or_get_dataset(
     return store_dataset_candles(user, resolved_provider, sym, tf, candles), False
 
 
-def aggregate_candles(candles: list[dict], target_timeframe: str) -> list[dict]:
-    """Aggregate lower-timeframe candles into a higher timeframe without refetching."""
+def aggregate_candles(
+    candles: list[dict],
+    target_timeframe: str,
+    symbol: str = '',
+    provider: str = '',
+) -> list[dict]:
+    """Aggregate lower-timeframe candles into a higher timeframe aligned to FX NY-close (or UTC for crypto)."""
     tf = normalize_timeframe(target_timeframe)
-    bucket = TIMEFRAME_SECONDS.get(tf, 900)
     if not candles:
         return []
 
@@ -501,7 +705,7 @@ def aggregate_candles(candles: list[dict], target_timeframe: str) -> list[dict]:
     cur: Optional[dict] = None
     for c in candles:
         t = int(c['time'])
-        b = (t // bucket) * bucket
+        b = session_bucket_start(t, tf, symbol=symbol, provider=provider)
         if cur_bucket != b:
             if cur is not None:
                 aggregated.append(cur)
@@ -522,3 +726,129 @@ def aggregate_candles(candles: list[dict], target_timeframe: str) -> list[dict]:
     if cur is not None:
         aggregated.append(cur)
     return aggregated
+
+
+def _upsert_mtf_dataset(user, provider: str, symbol: str, timeframe: str, candles: list[dict]) -> Optional[BacktestDataset]:
+    """Create or extend a user's cached dataset for `(provider, symbol, timeframe)`."""
+    if not candles:
+        return None
+    tf = normalize_timeframe(timeframe)
+    with transaction.atomic():
+        dataset = BacktestDataset.objects.filter(
+            user=user,
+            provider=provider,
+            symbol=symbol[:32],
+            timeframe=tf,
+        ).order_by('-candles_count', '-created_at').first()
+        if dataset is None:
+            return store_dataset_candles(user, provider, symbol, tf, candles, label=f'{symbol} {tf} ({provider} MTF)')
+
+        BacktestCandle.objects.bulk_create(
+            [
+                BacktestCandle(
+                    dataset=dataset,
+                    time=int(c['time']),
+                    open=Decimal(str(c['open'])),
+                    high=Decimal(str(c['high'])),
+                    low=Decimal(str(c['low'])),
+                    close=Decimal(str(c['close'])),
+                    volume=Decimal(str(c.get('volume') or '0')),
+                )
+                for c in candles
+            ],
+            batch_size=500,
+            ignore_conflicts=True,
+        )
+        qs = BacktestCandle.objects.filter(dataset=dataset).order_by('time')
+        first_c = qs.first()
+        last_c = qs.last()
+        dataset.start_time = first_c.time if first_c else dataset.start_time
+        dataset.end_time = last_c.time if last_c else dataset.end_time
+        dataset.candles_count = qs.count()
+        dataset.save(update_fields=['start_time', 'end_time', 'candles_count'])
+    return dataset
+
+
+def get_mtf_candles_for_session(
+    session,
+    target_timeframe: str,
+    revealed_base_candles: list[dict],
+    allow_fetch: bool = False,
+    target_bars: int = 500,
+) -> tuple[list[dict], str]:
+    """Return full, zero-future-leakage candles for ANY timeframe ending at the current replay bar.
+
+    Returns `(candles, source)` where `source` is one of `'base'`, `'mtf_cache'`, `'mtf_fetched'`, or `'aggregated'`.
+    """
+    tf = normalize_timeframe(target_timeframe)
+    base_tf = normalize_timeframe(session.base_timeframe)
+    if not revealed_base_candles:
+        return [], 'base'
+    if tf == base_tf:
+        return revealed_base_candles, 'base'
+
+    provider = session.dataset.provider
+    cutoff_ts = int(revealed_base_candles[-1]['time'])
+    tf_sec = TIMEFRAME_SECONDS.get(tf, 900)
+    base_sec = TIMEFRAME_SECONDS.get(base_tf, 900)
+
+    def _slice_cached() -> list[dict]:
+        ds = BacktestDataset.objects.filter(
+            user=session.user,
+            provider=provider,
+            symbol=session.symbol,
+            timeframe=tf,
+        ).order_by('-candles_count', '-created_at').first()
+        if ds is None:
+            return []
+        rows = BacktestCandle.objects.filter(dataset=ds, time__lte=cutoff_ts).order_by('time')
+        return [
+            {
+                'time': int(c.time),
+                'open': float(c.open),
+                'high': float(c.high),
+                'low': float(c.low),
+                'close': float(c.close),
+                'volume': float(c.volume),
+            }
+            for c in rows
+        ]
+
+    cached = _slice_cached()
+    source = 'mtf_cache'
+    max_gap = max(tf_sec, base_sec) * 2
+    if is_fx_or_metal_symbol(session.symbol, provider):
+        # Allow normal Fri 17:00 ET -> Sun 17:00 ET (~48h) weekend closure without redundant refetches
+        max_gap = max(max_gap, 52 * 3600)
+    covers_cursor = bool(cached) and (cutoff_ts - cached[-1]['time']) <= max_gap
+
+    if provider != 'CSV' and allow_fetch and (len(cached) < 120 or not covers_cursor):
+        end_dt_str = datetime.fromtimestamp(cutoff_ts, tz=dt_timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+        try:
+            fetch_count = max(250, min(1000, int(target_bars or 500)))
+            if provider == 'BINANCE':
+                _, fetched = fetch_binance_candles(session.symbol, tf, limit=fetch_count, end_date=end_dt_str)
+            else:
+                _, fetched = fetch_twelve_data_candles(session.symbol, tf, outputsize=fetch_count, end_date=end_dt_str)
+            _upsert_mtf_dataset(session.user, provider, session.symbol, tf, fetched)
+            cached = _slice_cached()
+            source = 'mtf_fetched'
+        except MarketDataError:
+            pass
+
+    if cached and len(cached) >= max(5, len(revealed_base_candles) if tf_sec < base_sec else 1):
+        # Strictly stitch any newer revealed base bars into higher-TF tail so replay stays live without future leakage
+        if tf_sec > base_sec:
+            last_cached_ts = cached[-1]['time']
+            newer_base = [r for r in revealed_base_candles if int(r['time']) >= last_cached_ts]
+            if newer_base:
+                tail = aggregate_candles(newer_base, tf, symbol=session.symbol, provider=provider)
+                if tail:
+                    merged = [c for c in cached if c['time'] < tail[0]['time']]
+                    merged.extend(tail)
+                    return merged, source
+        return cached, source
+
+    if tf_sec > base_sec:
+        return aggregate_candles(revealed_base_candles, tf, symbol=session.symbol, provider=provider), 'aggregated'
+    return revealed_base_candles, 'base'

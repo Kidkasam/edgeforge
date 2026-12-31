@@ -4,7 +4,41 @@ from typing import Optional
 from django.db import transaction
 
 from ..models import BacktestCandle, BacktestOrder, BacktestSession, BacktestTrade
+from .market_archive import (
+    query_archive_candle_at_or_before,
+    query_archive_range_bars,
+    query_archive_step_target,
+)
+from .market_data import normalize_timeframe
 from .pnl import get_instrument_spec
+
+
+class _BarProxy:
+    """Lightweight candle object compatible with `place_order`, `close_order_manual`, and `_check_candle_fills`."""
+    __slots__ = ('time', 'open', 'high', 'low', 'close', 'volume')
+
+    def __init__(self, row: dict):
+        self.time = int(row['time'])
+        self.open = Decimal(str(row['open']))
+        self.high = Decimal(str(row['high']))
+        self.low = Decimal(str(row['low']))
+        self.close = Decimal(str(row['close']))
+        self.volume = Decimal(str(row.get('volume') or '0'))
+
+
+def is_archive_session(session: BacktestSession) -> bool:
+    return session.dataset.provider == 'ARCHIVE'
+
+
+def get_current_bar(session: BacktestSession):
+    if is_archive_session(session):
+        ts = int(session.current_time or session.dataset.start_time or 0)
+        row = query_archive_candle_at_or_before(session.symbol, ts)
+        return _BarProxy(row) if row else None
+    candles = get_session_candles(session)
+    if not candles:
+        return None
+    return candles[max(0, min(len(candles) - 1, int(session.cursor_index)))]
 
 
 def _q2(val: Decimal) -> Decimal:
@@ -292,6 +326,77 @@ def advance_session_to(session: BacktestSession, target_cursor_index: int) -> Ba
             _check_candle_fills(session, candles[idx])
         session.cursor_index = clamped
         session.save(update_fields=['cursor_index', 'updated_at'])
+    return session
+
+
+def advance_archive_session_by(session: BacktestSession, steps: int = 1, timeframe: Optional[str] = None) -> BacktestSession:
+    cur_ts = int(session.current_time or session.dataset.start_time or 0)
+    tf = normalize_timeframe(timeframe or session.base_timeframe)
+    target_ts = query_archive_step_target(session.symbol, tf, cur_ts, max(1, min(1000, int(steps or 1))))
+    if target_ts is None or target_ts <= cur_ts:
+        return session
+    return jump_archive_session_to(session, target_ts)
+
+
+def rewind_archive_session_by(session: BacktestSession, steps: int = 1, timeframe: Optional[str] = None) -> BacktestSession:
+    cur_ts = int(session.current_time or session.dataset.start_time or 0)
+    tf = normalize_timeframe(timeframe or session.base_timeframe)
+    target_ts = query_archive_step_target(session.symbol, tf, cur_ts, -max(1, min(1000, int(steps or 1))))
+    if target_ts is None or target_ts >= cur_ts:
+        return session
+    return jump_archive_session_to(session, target_ts)
+
+
+def jump_archive_session_to(session: BacktestSession, target_time: int) -> BacktestSession:
+    """Move an ARCHIVE session clock forward (simulating every base 1m fill!) or backward (clean rewind)."""
+    start_ts = int(session.dataset.start_time or 0)
+    end_ts = int(session.dataset.end_time or target_time)
+    clamped_ts = max(start_ts, min(end_ts, int(target_time)))
+    cur_ts = int(session.current_time or start_ts)
+    if clamped_ts == cur_ts:
+        return session
+
+    if clamped_ts > cur_ts:
+        # Simulate fills across every underlying base bar (e.g. 1min) in (cur_ts, clamped_ts]
+        # Stream in 7-day chunks to stay memory-flat even for multi-year jumps!
+        chunk_sec = 7 * 86400
+        with transaction.atomic():
+            chunk_start = cur_ts
+            while chunk_start < clamped_ts:
+                chunk_end = min(clamped_ts, chunk_start + chunk_sec)
+                if BacktestOrder.objects.filter(session=session, status__in=['PENDING', 'OPEN']).exists():
+                    bars = query_archive_range_bars(session.symbol, chunk_start, chunk_end)
+                    for row in bars:
+                        _check_candle_fills(session, _BarProxy(row))
+                chunk_start = chunk_end
+            session.current_time = clamped_ts
+            session.save(update_fields=['current_time', 'updated_at'])
+        return session
+
+    # Rewind cleanly to `clamped_ts`
+    with transaction.atomic():
+        BacktestTrade.objects.filter(session=session, closed_at_time__gt=clamped_ts).delete()
+        BacktestOrder.objects.filter(session=session, opened_at_time__gt=clamped_ts).delete()
+        for order in BacktestOrder.objects.filter(session=session, closed_at_time__gt=clamped_ts):
+            remaining_closures = list(order.closures.all())
+            closed_lots = sum((Decimal(str(c.lot_size)) for c in remaining_closures), Decimal('0'))
+            order.lot_size = max(Decimal('0'), Decimal(str(order.initial_lot_size)) - closed_lots)
+            order.status = 'OPEN' if order.lot_size > 0 else 'CLOSED'
+            if order.status == 'OPEN':
+                order.exit_price = None
+                order.closed_at_time = None
+                order.close_reason = 'PARTIAL' if remaining_closures else ''
+            order.realized_pnl = sum((Decimal(str(c.profit_loss)) for c in remaining_closures), Decimal('0.00'))
+            order.commission_paid = sum((Decimal(str(c.commission)) for c in remaining_closures), Decimal('0.00'))
+            order.save()
+
+        realized_total = sum(
+            (Decimal(str(t.profit_loss)) for t in BacktestTrade.objects.filter(session=session)),
+            Decimal('0.00'),
+        )
+        session.current_balance = _q2(Decimal(str(session.starting_balance)) + realized_total)
+        session.current_time = clamped_ts
+        session.save(update_fields=['current_balance', 'current_time', 'updated_at'])
     return session
 
 

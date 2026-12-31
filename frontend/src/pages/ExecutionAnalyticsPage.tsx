@@ -21,7 +21,7 @@ import {
 } from 'recharts';
 import { AlertTriangle, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import AccountSwitcher from '../components/AccountSwitcher';
-import Loader from '../components/Loader';
+import { PageSkeleton } from '../components/Skeleton';
 import { useAccount } from '../hooks/useAccount';
 import { useAuth } from '../hooks/useAuth';
 import { insightsService } from '../services/api';
@@ -79,7 +79,7 @@ export default function ExecutionAnalyticsPage() {
 
     const radarData = useMemo(() => data?.edge_score.axes || [], [data]);
 
-    if (isLoading) return <Loader text="Computing Execution Insights" fullScreen />;
+    if (isLoading) return <PageSkeleton label="Loading analytics..." />;
     if (error || !data) {
         return (
             <div className="platform-page">
@@ -114,9 +114,11 @@ export default function ExecutionAnalyticsPage() {
 
             <div className="platform-grid-4">
                 <div className="platform-stat-card">
-                    <span className="platform-stat-label">EdgeForge Score</span>
+                    <span className="platform-stat-label">Discipline Index</span>
                     <span className="platform-stat-val font-tabular">{data.edge_score.overall.toFixed(1)}</span>
-                    <span className="platform-stat-sub">Weighted 5-factor discipline index (0–100)</span>
+                    <span className="platform-stat-sub font-tabular">
+                        {radarData.map((axis) => `${axis.metric} ${axis.score}`).join(' · ')}
+                    </span>
                 </div>
                 <div className="platform-stat-card">
                     <span className="platform-stat-label">Expectancy / Trade</span>
@@ -154,7 +156,7 @@ export default function ExecutionAnalyticsPage() {
                             <RadarChart data={radarData}>
                                 <PolarGrid stroke="rgba(148,163,184,0.2)" />
                                 <PolarAngleAxis dataKey="metric" tick={{ fill: '#94a3b8', fontSize: 11 }} />
-                                <Radar name="Score" dataKey="score" stroke="#6366f1" fill="#6366f1" fillOpacity={0.28} />
+                                <Radar name="Score" dataKey="score" stroke="#2563eb" fill="#2563eb" fillOpacity={0.18} />
                                 <Tooltip />
                             </RadarChart>
                         </ResponsiveContainer>
@@ -223,7 +225,7 @@ export default function ExecutionAnalyticsPage() {
                                 <Tooltip />
                                 <Bar dataKey="pnl">
                                     {data.weekday_breakdown.map((b) => (
-                                        <Cell key={b.weekday} fill={b.pnl >= 0 ? '#06b6d4' : '#f43f5e'} />
+                                        <Cell key={b.weekday} fill={b.pnl >= 0 ? '#10b981' : '#ef4444'} />
                                     ))}
                                 </Bar>
                             </BarChart>
@@ -245,7 +247,7 @@ export default function ExecutionAnalyticsPage() {
                                     <Tooltip />
                                     <Bar dataKey="pnl">
                                         {data.duration_breakdown.map((b) => (
-                                            <Cell key={b.bucket} fill={b.pnl >= 0 ? '#818cf8' : '#f43f5e'} />
+                                            <Cell key={b.bucket} fill={b.pnl >= 0 ? '#2563eb' : '#ef4444'} />
                                         ))}
                                     </Bar>
                                 </BarChart>

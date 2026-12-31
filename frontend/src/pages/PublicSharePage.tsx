@@ -79,8 +79,8 @@ export default function PublicSharePage() {
                             <Line
                                 type="monotone"
                                 dataKey={data.hide_dollar_amounts ? 'cumulative_r' : 'cumulative_pnl'}
-                                stroke="#6366f1"
-                                strokeWidth={2.2}
+                                stroke="#2563eb"
+                                strokeWidth={2}
                                 dot={false}
                             />
                         </LineChart>

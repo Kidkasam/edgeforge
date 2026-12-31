@@ -221,7 +221,7 @@ export default function TradesTable({
                     {loading && (
                         <tr>
                             <td colSpan="12">
-                                <Loader text="Fetching Ledger Nodes" />
+                                <Loader text="Loading trades" />
                             </td>
                         </tr>
                     )}
@@ -387,7 +387,7 @@ export default function TradesTable({
                 </div>
             )}
 
-            {loading && <Loader text="Fetching Ledger Nodes" />}
+            {loading && <Loader text="Loading trades" />}
         </div>
         </>
     );

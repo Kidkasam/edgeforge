@@ -12,12 +12,25 @@ export interface BacktestSymbolResult {
     instrument_name: string;
     instrument_type: string;
     exchange?: string;
-    provider: 'TWELVE_DATA' | 'BINANCE' | 'CSV';
+    provider: 'TWELVE_DATA' | 'BINANCE' | 'CSV' | 'EXNESS' | 'ARCHIVE';
+}
+
+export interface BacktestArchiveItem {
+    canonical: string;
+    symbol: string;
+    source: string;
+    base_timeframe: string;
+    available_timeframes: string[];
+    start_time: number | null;
+    end_time: number | null;
+    counts: Record<string, number>;
+    size_mb: number;
+    updated_at: string;
 }
 
 export interface BacktestDataset {
     id: number;
-    provider: 'TWELVE_DATA' | 'BINANCE' | 'CSV';
+    provider: 'TWELVE_DATA' | 'BINANCE' | 'CSV' | 'ARCHIVE';
     symbol: string;
     timeframe: string;
     label: string;
@@ -41,6 +54,9 @@ export interface BacktestSession {
     quote_to_account_rate: number;
     contract_size_override: number | null;
     cursor_index: number;
+    current_time?: number | null;
+    dataset_start_time?: number | null;
+    dataset_end_time?: number | null;
     candles_count: number;
     trades_count: number;
     created_at: string;
@@ -112,8 +128,13 @@ export interface BacktestAnalytics {
 export interface BacktestState {
     session: BacktestSession;
     display_timeframe: string;
+    chart_source?: string;
+    available_timeframes?: string[];
     htf_timeframe?: string | null;
+    htf_source?: string;
+    htf_has_more_left?: boolean;
     cursor_index: number;
+    current_time?: number | null;
     total_candles: number;
     can_advance: boolean;
     can_rewind: boolean;
@@ -121,9 +142,20 @@ export interface BacktestState {
     candles: BacktestCandlePoint[];
     htf_candles?: BacktestCandlePoint[];
     added_candles?: number;
+    has_more_left?: boolean;
+    loaded_timeframe?: string;
     open_orders: BacktestOrder[];
     pending_orders: BacktestOrder[];
     trades: BacktestTrade[];
     analytics: BacktestAnalytics;
     order?: BacktestOrder;
 }
+
+export interface BacktestArchiveLoadMoreResponse {
+    loaded_timeframe: string;
+    prepended_candles: BacktestCandlePoint[];
+    added_candles: number;
+    has_more_left: boolean;
+}
+
+export type BacktestLoadMoreResponse = BacktestState | BacktestArchiveLoadMoreResponse;

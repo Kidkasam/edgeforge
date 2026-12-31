@@ -8,11 +8,11 @@ export interface AccountTypeConfig {
 }
 
 export const ACCOUNT_TYPES: AccountTypeConfig[] = [
-    { key: 'ALL', label: 'All Accounts', code: 'ALL', color: '#818cf8', icon: 'layers' },
-    { key: 'PROP_FIRM', label: 'Prop Firm', code: 'PROP_FIRM', color: '#a855f7', icon: 'shield', badge: 'Prop Evaluation / Funded' },
-    { key: 'DEMO', label: 'Demo Test', code: 'DEMO', color: '#06b6d4', icon: 'flask', badge: 'Forward-Test / Paper' },
-    { key: 'CHALLENGE', label: 'Friend Challenge', code: 'CHALLENGE', color: '#f59e0b', icon: 'swords', badge: 'Competitions & Challenges' },
-    { key: 'LIVE', label: 'Live Personal', code: 'LIVE', color: '#10b981', icon: 'trending', badge: 'Personal Capital' },
+    { key: 'ALL', label: 'All Accounts', code: 'ALL', color: 'var(--primary-light)', icon: 'layers' },
+    { key: 'PROP_FIRM', label: 'Prop Firm', code: 'PROP_FIRM', color: 'var(--text-primary)', icon: 'shield', badge: 'Evaluation / Funded' },
+    { key: 'DEMO', label: 'Demo', code: 'DEMO', color: 'var(--text-secondary)', icon: 'flask', badge: 'Paper / Forward Test' },
+    { key: 'CHALLENGE', label: 'Challenge', code: 'CHALLENGE', color: 'var(--warning)', icon: 'swords', badge: 'Competition' },
+    { key: 'LIVE', label: 'Live', code: 'LIVE', color: 'var(--success)', icon: 'trending', badge: 'Personal Capital' },
 ];
 
 export const getAccountConfig = (type?: string): AccountTypeConfig => {
@@ -21,7 +21,7 @@ export const getAccountConfig = (type?: string): AccountTypeConfig => {
             key: type || 'PROP_FIRM',
             label: type || 'Prop Firm',
             code: type || 'PROP_FIRM',
-            color: '#a855f7',
+            color: 'var(--text-primary)',
             icon: 'shield',
             badge: 'Account',
         }

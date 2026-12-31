@@ -13,8 +13,8 @@ const Loader = ({ text = 'Loading data', fullScreen = false }) => {
 
     return (
         <div className={`loader-wrapper ${fullScreen ? 'loader-fullscreen' : ''}`}>
-            <div className="sovereign-loader-container">
-                <div className="sovereign-loader">
+            <div className="inline-spinner-container">
+                <div className="inline-spinner">
                     <div className="loader-inner-ring"></div>
                 </div>
             </div>

@@ -1,4 +1,7 @@
+from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal, InvalidOperation
+import io
+import zipfile
 
 from django.conf import settings
 from django.shortcuts import get_object_or_404
@@ -11,18 +14,37 @@ from rest_framework.views import APIView
 
 from ..models import BacktestCandle, BacktestDataset, BacktestOrder, BacktestSession, BacktestTrade
 from ..services.backtest_engine import (
+    advance_archive_session_by,
     advance_session_to,
     close_order_manual,
+    get_current_bar,
     get_session_analytics,
     get_session_candles,
+    is_archive_session,
+    jump_archive_session_to,
     modify_order,
     place_order,
+    rewind_archive_session_by,
     rewind_session_to,
+)
+from ..services.market_archive import (
+    ARCHIVE_TIMEFRAMES,
+    canonical_symbol,
+    count_archive_bounds,
+    display_symbol,
+    get_archive_meta,
+    import_csv_to_archive,
+    is_heavy_tick_symbol,
+    is_likely_archive_symbol,
+    list_archived_symbols,
+    parse_date_to_utc,
+    query_archive_candles,
+    sync_archive_history,
 )
 from ..services.market_data import (
     MarketDataError,
-    aggregate_candles,
     fetch_or_get_dataset,
+    get_mtf_candles_for_session,
     normalize_timeframe,
     parse_ohlc_csv,
     prepend_earlier_candles,
@@ -65,6 +87,8 @@ class BacktestTradeSerializer(serializers.ModelSerializer):
 class BacktestSessionSerializer(serializers.ModelSerializer):
     dataset_provider = serializers.CharField(source='dataset.provider', read_only=True)
     candles_count = serializers.IntegerField(source='dataset.candles_count', read_only=True)
+    dataset_start_time = serializers.IntegerField(source='dataset.start_time', read_only=True, allow_null=True)
+    dataset_end_time = serializers.IntegerField(source='dataset.end_time', read_only=True, allow_null=True)
     trades_count = serializers.SerializerMethodField()
 
     class Meta:
@@ -72,10 +96,14 @@ class BacktestSessionSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'dataset', 'dataset_provider', 'name', 'symbol', 'base_timeframe',
             'starting_balance', 'current_balance', 'commission_per_lot', 'spread_pips',
-            'quote_to_account_rate', 'contract_size_override', 'cursor_index',
+            'quote_to_account_rate', 'contract_size_override', 'cursor_index', 'current_time',
+            'dataset_start_time', 'dataset_end_time',
             'candles_count', 'trades_count', 'created_at', 'updated_at',
         ]
-        read_only_fields = ['id', 'current_balance', 'dataset_provider', 'candles_count', 'trades_count', 'created_at', 'updated_at']
+        read_only_fields = [
+            'id', 'current_balance', 'dataset_provider', 'candles_count',
+            'dataset_start_time', 'dataset_end_time', 'trades_count', 'created_at', 'updated_at',
+        ]
 
     def get_trades_count(self, obj) -> int:
         return obj.trades.count()
@@ -90,29 +118,109 @@ def _parse_dec(val, default=None):
         return default
 
 
-def _build_state_payload(session: BacktestSession, display_tf: str | None = None, htf_tf: str | None = None) -> dict:
-    candles = get_session_candles(session)
-    total = len(candles)
-    idx = max(0, min(total - 1, int(session.cursor_index))) if total else 0
-    revealed = candles[: idx + 1] if total else []
-    current_candle = candles[idx] if total else None
-
-    raw_dicts = [
-        {
-            'time': int(c.time),
-            'open': float(c.open),
-            'high': float(c.high),
-            'low': float(c.low),
-            'close': float(c.close),
-            'volume': float(c.volume),
-        }
-        for c in revealed
-    ]
+def _build_state_payload(
+    session: BacktestSession,
+    display_tf: str | None = None,
+    htf_tf: str | None = None,
+    allow_mtf_fetch: bool = False,
+    before_time: int | None = None,
+    limit: int = 1500,
+) -> dict:
     tf = normalize_timeframe(display_tf or session.base_timeframe)
-    chart_candles = aggregate_candles(raw_dicts, tf) if tf != session.base_timeframe else raw_dicts
-
     resolved_htf = normalize_timeframe(htf_tf) if htf_tf else None
-    htf_candles = aggregate_candles(raw_dicts, resolved_htf) if resolved_htf else []
+    has_more_left = True
+    htf_has_more_left = False
+
+    if is_archive_session(session):
+        meta = get_archive_meta(session.symbol) or {}
+        if meta:
+            if session.dataset.start_time != meta.get('start_time') or session.dataset.end_time != meta.get('end_time'):
+                session.dataset.start_time = meta.get('start_time')
+                session.dataset.end_time = meta.get('end_time')
+                session.dataset.candles_count = int((meta.get('counts') or {}).get(meta.get('base_timeframe') or '1min', 0))
+                session.dataset.save(update_fields=['start_time', 'end_time', 'candles_count'])
+
+        cur_ts = int(session.current_time or session.dataset.start_time or 0)
+        cur_bar = get_current_bar(session)
+        chart_candles, has_more_left = query_archive_candles(
+            session.symbol,
+            tf,
+            end_time=cur_ts,
+            before_time=before_time,
+            limit=limit,
+            include_forming_from_base=(before_time is None),
+        )
+        chart_source = 'archive'
+        if resolved_htf:
+            htf_candles, htf_has_more_left = query_archive_candles(
+                session.symbol,
+                resolved_htf,
+                end_time=cur_ts,
+                limit=min(1000, int(limit or 500)),
+                include_forming_from_base=True,
+            )
+            htf_source = 'archive'
+        else:
+            htf_candles, htf_source = [], 'none'
+
+        can_rewind, can_advance = count_archive_bounds(session.symbol, tf, cur_ts)
+        total = int((meta.get('counts') or {}).get(tf, session.dataset.candles_count or 0))
+        idx = int(session.cursor_index)
+        current_candle_dict = (
+            {
+                'time': int(cur_bar.time),
+                'open': float(cur_bar.open),
+                'high': float(cur_bar.high),
+                'low': float(cur_bar.low),
+                'close': float(cur_bar.close),
+                'volume': float(cur_bar.volume),
+            }
+            if cur_bar is not None
+            else None
+        )
+        analytics = get_session_analytics(session, current_candle=cur_bar)
+        available_tfs = meta.get('available_timeframes') or list(ARCHIVE_TIMEFRAMES)
+    else:
+        candles = get_session_candles(session)
+        total = len(candles)
+        idx = max(0, min(total - 1, int(session.cursor_index))) if total else 0
+        revealed = candles[: idx + 1] if total else []
+        current_candle = candles[idx] if total else None
+
+        raw_dicts = [
+            {
+                'time': int(c.time),
+                'open': float(c.open),
+                'high': float(c.high),
+                'low': float(c.low),
+                'close': float(c.close),
+                'volume': float(c.volume),
+            }
+            for c in revealed
+        ]
+        chart_candles, chart_source = get_mtf_candles_for_session(
+            session,
+            tf,
+            raw_dicts,
+            allow_fetch=allow_mtf_fetch,
+            target_bars=500,
+        )
+        htf_candles, htf_source = (
+            get_mtf_candles_for_session(
+                session,
+                resolved_htf,
+                raw_dicts,
+                allow_fetch=allow_mtf_fetch,
+                target_bars=500,
+            )
+            if resolved_htf
+            else ([], 'none')
+        )
+        can_advance = idx < total - 1
+        can_rewind = idx > 0
+        current_candle_dict = raw_dicts[-1] if raw_dicts else None
+        analytics = get_session_analytics(session, current_candle=current_candle)
+        available_tfs = list(ARCHIVE_TIMEFRAMES)
 
     open_orders = BacktestOrder.objects.filter(session=session, status='OPEN').order_by('-opened_at_time', '-id')
     pending_orders = BacktestOrder.objects.filter(session=session, status='PENDING').order_by('-created_at', '-id')
@@ -121,18 +229,24 @@ def _build_state_payload(session: BacktestSession, display_tf: str | None = None
     return {
         'session': BacktestSessionSerializer(session).data,
         'display_timeframe': tf,
+        'chart_source': chart_source,
+        'available_timeframes': available_tfs,
+        'has_more_left': has_more_left,
         'htf_timeframe': resolved_htf,
+        'htf_source': htf_source,
+        'htf_has_more_left': htf_has_more_left,
         'cursor_index': idx,
+        'current_time': current_candle_dict['time'] if current_candle_dict else session.current_time,
         'total_candles': total,
-        'can_advance': idx < total - 1,
-        'can_rewind': idx > 0,
-        'current_candle': raw_dicts[-1] if raw_dicts else None,
+        'can_advance': can_advance,
+        'can_rewind': can_rewind,
+        'current_candle': current_candle_dict,
         'candles': chart_candles,
         'htf_candles': htf_candles,
         'open_orders': BacktestOrderSerializer(open_orders, many=True).data,
         'pending_orders': BacktestOrderSerializer(pending_orders, many=True).data,
         'trades': BacktestTradeSerializer(trades, many=True).data,
-        'analytics': get_session_analytics(session, current_candle=current_candle),
+        'analytics': analytics,
     }
 
 
@@ -217,6 +331,46 @@ class BacktestDatasetFetchView(APIView):
         )
 
 
+class BacktestArchiveListView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    authentication_classes = API_AUTH_CLASSES
+
+    @extend_schema(responses={200: OpenApiTypes.OBJECT})
+    def get(self, request):
+        return Response({'archives': list_archived_symbols(), 'timeframes': list(ARCHIVE_TIMEFRAMES)})
+
+
+class BacktestArchiveSyncView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    authentication_classes = API_AUTH_CLASSES
+
+    @extend_schema(request=OpenApiTypes.OBJECT, responses={201: OpenApiTypes.OBJECT})
+    def post(self, request):
+        data = request.data or {}
+        symbol = str(data.get('symbol') or '').strip()
+        start_date = str(data.get('start_date') or '').strip()
+        end_date = str(data.get('end_date') or '').strip() or None
+        source = str(data.get('source') or 'AUTO').strip().upper()
+
+        if not symbol or not start_date:
+            return Response({'error': 'symbol and start_date (YYYY-MM-DD) are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Keep web sync calls bounded so Gunicorn workers don't time out on huge Dukascopy multi-year downloads
+        try:
+            start_dt = parse_date_to_utc(start_date)
+            end_dt = parse_date_to_utc(end_date, end_of_day=True) if end_date else None
+            max_days = 180 if source == 'DUKASCOPY' else 370
+            if end_dt and (end_dt - start_dt).days > max_days and source != 'BINANCE_VISION':
+                return Response(
+                    {'error': f'Web sync caps {source} ranges at {max_days} days per request. For multi-year backfills, run: python manage.py sync_history SYMBOL --from YYYY-MM-DD'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            meta = sync_archive_history(symbol, start_date, end_date, source=source)
+        except MarketDataError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'archive': meta}, status=status.HTTP_201_CREATED)
+
+
 class BacktestDatasetUploadCsvView(APIView):
     permission_classes = [permissions.IsAuthenticated]
     authentication_classes = API_AUTH_CLASSES
@@ -227,17 +381,51 @@ class BacktestDatasetUploadCsvView(APIView):
         symbol = str(request.data.get('symbol') or 'CUSTOM').strip().upper()[:32]
         timeframe = str(request.data.get('timeframe') or '15min').strip()
         label = str(request.data.get('label') or '').strip()
+        save_to_archive = str(request.data.get('save_to_archive') or '').lower() in ('1', 'true', 'yes')
         uploaded = request.FILES.get('file')
         if uploaded is not None:
-            if uploaded.size > 15 * 1024 * 1024:
-                return Response({'error': 'CSV file must be 15 MB or smaller.'}, status=status.HTTP_400_BAD_REQUEST)
-            content = uploaded.read().decode('utf-8', errors='replace')
+            if uploaded.size > 50 * 1024 * 1024:
+                return Response({'error': 'CSV/ZIP file must be 50 MB or smaller.'}, status=status.HTTP_400_BAD_REQUEST)
+            raw_bytes = uploaded.read()
+            if (uploaded.name or '').lower().endswith('.zip'):
+                try:
+                    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                        csv_infos = [
+                            info for info in zf.infolist()
+                            if not info.is_dir()
+                            and info.filename.lower().endswith(('.csv', '.txt', '.tsv'))
+                            and 'readme' not in info.filename.lower()
+                        ]
+                        if not csv_infos:
+                            return Response({'error': 'ZIP file contains no CSV/TXT data file.'}, status=status.HTTP_400_BAD_REQUEST)
+                        if csv_infos[0].file_size > 200 * 1024 * 1024:
+                            return Response({'error': 'Extracted CSV must be 200 MB or smaller.'}, status=status.HTTP_400_BAD_REQUEST)
+                        content = zf.read(csv_infos[0]).decode('utf-8', errors='replace')
+                except zipfile.BadZipFile:
+                    return Response({'error': 'Uploaded ZIP archive is invalid.'}, status=status.HTTP_400_BAD_REQUEST)
+            else:
+                content = raw_bytes.decode('utf-8', errors='replace')
         else:
             content = str(request.data.get('content') or '')
 
         try:
-            candles = parse_ohlc_csv(content)
-            dataset = store_dataset_candles(request.user, 'CSV', symbol, timeframe, candles, label=label)
+            if save_to_archive:
+                meta = import_csv_to_archive(symbol, content, base_tf=timeframe)
+                dataset, _ = BacktestDataset.objects.update_or_create(
+                    user=request.user,
+                    provider='ARCHIVE',
+                    symbol=meta['symbol'],
+                    timeframe=meta['base_timeframe'],
+                    defaults={
+                        'label': label or f"{meta['symbol']} Local Archive",
+                        'start_time': meta['start_time'],
+                        'end_time': meta['end_time'],
+                        'candles_count': int((meta.get('counts') or {}).get(meta['base_timeframe'], 0)),
+                    },
+                )
+            else:
+                candles = parse_ohlc_csv(content)
+                dataset = store_dataset_candles(request.user, 'CSV', symbol, timeframe, candles, label=label)
         except MarketDataError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -256,29 +444,126 @@ class BacktestSessionListCreateView(APIView):
     @extend_schema(request=OpenApiTypes.OBJECT, responses={201: OpenApiTypes.OBJECT})
     def post(self, request):
         data = request.data or {}
+        archive_symbol = str(data.get('archive_symbol') or '').strip()
         dataset_id = data.get('dataset_id') or data.get('dataset')
-        if dataset_id:
+        initial_current_time = None
+        requested_tf = normalize_timeframe(str(data.get('timeframe') or '15min'))
+
+        if archive_symbol:
+            try:
+                canon = canonical_symbol(archive_symbol)
+            except MarketDataError as exc:
+                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            meta = get_archive_meta(canon)
+            if not meta:
+                return Response(
+                    {'error': f'No local Parquet archive found for {archive_symbol}. Sync it first.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            sym_disp = display_symbol(canon)
+            base_tf = meta.get('base_timeframe') or '1min'
+            dataset, _ = BacktestDataset.objects.update_or_create(
+                user=request.user,
+                provider='ARCHIVE',
+                symbol=sym_disp,
+                timeframe=base_tf,
+                defaults={
+                    'label': f"{sym_disp} Local Archive ({meta.get('source', 'ARCHIVE')})",
+                    'start_time': meta.get('start_time'),
+                    'end_time': meta.get('end_time'),
+                    'candles_count': int((meta.get('counts') or {}).get(base_tf, 0)),
+                },
+            )
+            start_ts = int(meta.get('start_time') or 0)
+            end_ts = int(meta.get('end_time') or 0)
+            if data.get('start_date'):
+                try:
+                    req_dt = parse_date_to_utc(str(data['start_date']), end_of_day=False)
+                    initial_current_time = max(start_ts, min(end_ts, int(req_dt.timestamp())))
+                except MarketDataError as exc:
+                    return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            else:
+                # Start ~70% through the archive so the chart has rich history left AND room to replay forward
+                initial_current_time = start_ts + int((end_ts - start_ts) * 0.7) if end_ts > start_ts else start_ts
+        elif dataset_id:
             dataset = get_object_or_404(BacktestDataset, pk=dataset_id, user=request.user)
+            if dataset.provider == 'ARCHIVE':
+                start_ts = int(dataset.start_time or 0)
+                end_ts = int(dataset.end_time or 0)
+                initial_current_time = start_ts + int((end_ts - start_ts) * 0.7) if end_ts > start_ts else start_ts
         else:
             symbol = str(data.get('symbol') or 'EUR/USD').strip()
             timeframe = str(data.get('timeframe') or '15min').strip()
             provider = str(data.get('provider') or 'AUTO').strip().upper()
-            try:
-                outputsize = int(data.get('outputsize') or 1500)
-            except (TypeError, ValueError):
-                outputsize = 1500
-            try:
-                dataset, _ = fetch_or_get_dataset(
-                    request.user,
-                    symbol=symbol,
-                    timeframe=timeframe,
-                    provider=provider,
-                    outputsize=outputsize,
-                    start_date=(str(data.get('start_date')).strip() if data.get('start_date') else None),
-                    end_date=(str(data.get('end_date')).strip() if data.get('end_date') else None),
-                )
-            except MarketDataError as exc:
-                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            req_start = str(data.get('start_date')).strip() if data.get('start_date') else None
+            req_end = str(data.get('end_date')).strip() if data.get('end_date') else None
+            use_archive_first = provider in ('AUTO', 'ARCHIVE', 'EXNESS', 'BINANCE_VISION', 'DUKASCOPY') and is_likely_archive_symbol(symbol)
+
+            dataset = None
+            if use_archive_first:
+                try:
+                    canon = canonical_symbol(symbol)
+                    meta = get_archive_meta(canon)
+                    needs_sync = meta is None
+                    if not needs_sync and req_start and meta.get('start_time'):
+                        req_start_ts = int(parse_date_to_utc(req_start).timestamp())
+                        if req_start_ts < int(meta['start_time']) - 86400:
+                            needs_sync = True
+                    if needs_sync:
+                        now_utc = datetime.now(tz=dt_timezone.utc)
+                        sync_end = req_end or now_utc.strftime('%Y-%m-%d')
+                        if req_start:
+                            sync_start = req_start
+                        else:
+                            default_days = 30 if is_heavy_tick_symbol(canon) else 60
+                            sync_start = (now_utc - timedelta(days=default_days)).strftime('%Y-%m-%d')
+                        sync_src = 'AUTO' if provider in ('AUTO', 'ARCHIVE') else provider
+                        meta = sync_archive_history(symbol, sync_start, sync_end, source=sync_src)
+
+                    sym_disp = display_symbol(canon)
+                    base_tf = meta.get('base_timeframe') or '1min'
+                    dataset, _ = BacktestDataset.objects.update_or_create(
+                        user=request.user,
+                        provider='ARCHIVE',
+                        symbol=sym_disp,
+                        timeframe=base_tf,
+                        defaults={
+                            'label': f"{sym_disp} Local Archive ({meta.get('source', 'ARCHIVE')})",
+                            'start_time': meta.get('start_time'),
+                            'end_time': meta.get('end_time'),
+                            'candles_count': int((meta.get('counts') or {}).get(base_tf, 0)),
+                        },
+                    )
+                    archive_symbol = sym_disp
+                    start_ts = int(meta.get('start_time') or 0)
+                    end_ts = int(meta.get('end_time') or 0)
+                    if req_start:
+                        req_dt = parse_date_to_utc(req_start, end_of_day=False)
+                        initial_current_time = max(start_ts, min(end_ts, int(req_dt.timestamp())))
+                    else:
+                        initial_current_time = start_ts + int((end_ts - start_ts) * 0.7) if end_ts > start_ts else start_ts
+                except MarketDataError:
+                    # Fall back cleanly to Twelve Data / Binance REST when an exotic pair isn't in Exness/Binance Vision
+                    dataset = None
+
+            if dataset is None:
+                try:
+                    outputsize = int(data.get('outputsize') or 1500)
+                except (TypeError, ValueError):
+                    outputsize = 1500
+                try:
+                    fallback_provider = 'AUTO' if provider in ('ARCHIVE', 'EXNESS', 'BINANCE_VISION', 'DUKASCOPY') else provider
+                    dataset, _ = fetch_or_get_dataset(
+                        request.user,
+                        symbol=symbol,
+                        timeframe=timeframe,
+                        provider=fallback_provider,
+                        outputsize=outputsize,
+                        start_date=req_start,
+                        end_date=req_end,
+                    )
+                except MarketDataError as exc:
+                    return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         starting_bal = _parse_dec(data.get('starting_balance'), Decimal('100000.00'))
         if starting_bal is None or starting_bal <= 0:
@@ -296,13 +581,13 @@ class BacktestSessionListCreateView(APIView):
         except (TypeError, ValueError):
             cursor_idx = default_cursor
 
-        name = str(data.get('name') or f'{dataset.symbol} {dataset.timeframe} Replay').strip()[:120]
+        name = str(data.get('name') or f'{dataset.symbol} {requested_tf if archive_symbol else dataset.timeframe} Replay').strip()[:120]
         session = BacktestSession.objects.create(
             user=request.user,
             dataset=dataset,
             name=name,
             symbol=dataset.symbol,
-            base_timeframe=dataset.timeframe,
+            base_timeframe=requested_tf if archive_symbol else dataset.timeframe,
             starting_balance=starting_bal,
             current_balance=starting_bal,
             commission_per_lot=max(Decimal('0.00'), _parse_dec(data.get('commission_per_lot'), Decimal('0.00'))),
@@ -310,8 +595,12 @@ class BacktestSessionListCreateView(APIView):
             quote_to_account_rate=max(Decimal('0.000001'), _parse_dec(data.get('quote_to_account_rate'), Decimal('1.000000'))),
             contract_size_override=_parse_dec(data.get('contract_size_override'), None),
             cursor_index=cursor_idx,
+            current_time=initial_current_time,
         )
-        return Response(_build_state_payload(session, htf_tf=data.get('htf_tf')), status=status.HTTP_201_CREATED)
+        return Response(
+            _build_state_payload(session, display_tf=requested_tf if archive_symbol else None, htf_tf=data.get('htf_tf')),
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class BacktestSessionDetailView(APIView):
@@ -352,18 +641,71 @@ class BacktestSessionStateView(APIView):
         parameters=[
             OpenApiParameter(name='display_tf', type=OpenApiTypes.STR, required=False),
             OpenApiParameter(name='htf_tf', type=OpenApiTypes.STR, required=False),
+            OpenApiParameter(name='fetch_mtf', type=OpenApiTypes.BOOL, required=False),
+            OpenApiParameter(name='before_time', type=OpenApiTypes.INT, required=False),
+            OpenApiParameter(name='limit', type=OpenApiTypes.INT, required=False),
         ],
         responses={200: OpenApiTypes.OBJECT},
     )
     def get(self, request, pk: int):
         session = get_object_or_404(BacktestSession.objects.select_related('dataset'), pk=pk, user=request.user)
+        fetch_mtf = str(request.query_params.get('fetch_mtf') or '').lower() in ('1', 'true', 'yes')
+        raw_before = request.query_params.get('before_time')
+        raw_limit = request.query_params.get('limit')
+        try:
+            before_time = int(raw_before) if raw_before not in (None, '') else None
+        except (TypeError, ValueError):
+            before_time = None
+        try:
+            limit = max(50, min(5000, int(raw_limit or 1500)))
+        except (TypeError, ValueError):
+            limit = 1500
         return Response(
             _build_state_payload(
                 session,
                 display_tf=request.query_params.get('display_tf'),
                 htf_tf=request.query_params.get('htf_tf'),
+                allow_mtf_fetch=fetch_mtf,
+                before_time=before_time,
+                limit=limit,
             )
         )
+
+
+class BacktestSessionJumpView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    authentication_classes = API_AUTH_CLASSES
+
+    @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT})
+    def post(self, request, pk: int):
+        session = get_object_or_404(BacktestSession.objects.select_related('dataset'), pk=pk, user=request.user)
+        data = request.data or {}
+        raw_target = data.get('target_time') or data.get('target_date')
+        if raw_target in (None, ''):
+            return Response({'error': 'target_date or target_time is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            target_ts = int(parse_date_to_utc(raw_target, end_of_day=(isinstance(raw_target, str) and len(raw_target.strip()) == 10)).timestamp())
+        except MarketDataError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        if is_archive_session(session):
+            jump_archive_session_to(session, target_ts)
+        else:
+            candles = get_session_candles(session)
+            if not candles:
+                return Response({'error': 'Dataset has no candles.'}, status=status.HTTP_400_BAD_REQUEST)
+            target_idx = 0
+            for i, c in enumerate(candles):
+                if int(c.time) <= target_ts:
+                    target_idx = i
+                else:
+                    break
+            if target_idx > session.cursor_index:
+                advance_session_to(session, target_idx)
+            elif target_idx < session.cursor_index:
+                rewind_session_to(session, target_idx)
+
+        return Response(_build_state_payload(session, display_tf=data.get('display_tf'), htf_tf=data.get('htf_tf')))
 
 
 class BacktestSessionLoadMoreView(APIView):
@@ -374,16 +716,41 @@ class BacktestSessionLoadMoreView(APIView):
     def post(self, request, pk: int):
         session = get_object_or_404(BacktestSession.objects.select_related('dataset'), pk=pk, user=request.user)
         data = request.data or {}
+        target_tf = data.get('target_tf') or data.get('display_tf') or session.base_timeframe
         try:
-            count = int(data.get('count') or 1000)
+            count = int(data.get('count') or 1500)
         except (TypeError, ValueError):
-            count = 1000
+            count = 1500
+
+        if is_archive_session(session):
+            raw_before = data.get('before_time')
+            try:
+                before_time = int(raw_before) if raw_before not in (None, '') else None
+            except (TypeError, ValueError):
+                before_time = None
+            older, has_more = query_archive_candles(
+                session.symbol,
+                target_tf,
+                end_time=int(session.current_time or session.dataset.end_time or 0),
+                before_time=before_time,
+                limit=max(100, min(5000, count)),
+                include_forming_from_base=False,
+            )
+            return Response({
+                'loaded_timeframe': normalize_timeframe(target_tf),
+                'prepended_candles': older,
+                'added_candles': len(older),
+                'has_more_left': has_more,
+            })
+
         try:
-            added = prepend_earlier_candles(session, count=count)
+            added = prepend_earlier_candles(session, count=count, target_timeframe=target_tf)
         except MarketDataError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         payload = _build_state_payload(session, display_tf=data.get('display_tf'), htf_tf=data.get('htf_tf'))
         payload['added_candles'] = added
+        payload['has_more_left'] = added > 0
+        payload['loaded_timeframe'] = normalize_timeframe(target_tf)
         return Response(payload)
 
 
@@ -395,13 +762,14 @@ class BacktestSessionAdvanceView(APIView):
     def post(self, request, pk: int):
         session = get_object_or_404(BacktestSession.objects.select_related('dataset'), pk=pk, user=request.user)
         data = request.data or {}
-        if 'target_index' in data and data['target_index'] not in (None, ''):
-            target = int(data['target_index'])
-        else:
-            steps = max(1, min(500, int(data.get('steps') or 1)))
-            target = session.cursor_index + steps
+        steps = max(1, min(500, int(data.get('steps') or 1)))
         try:
-            advance_session_to(session, target)
+            if is_archive_session(session):
+                advance_archive_session_by(session, steps=steps, timeframe=data.get('display_tf') or session.base_timeframe)
+            elif 'target_index' in data and data['target_index'] not in (None, ''):
+                advance_session_to(session, int(data['target_index']))
+            else:
+                advance_session_to(session, session.cursor_index + steps)
         except ValueError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(_build_state_payload(session, display_tf=data.get('display_tf'), htf_tf=data.get('htf_tf')))
@@ -415,13 +783,14 @@ class BacktestSessionRewindView(APIView):
     def post(self, request, pk: int):
         session = get_object_or_404(BacktestSession.objects.select_related('dataset'), pk=pk, user=request.user)
         data = request.data or {}
-        if 'target_index' in data and data['target_index'] not in (None, ''):
-            target = int(data['target_index'])
-        else:
-            steps = max(1, min(500, int(data.get('steps') or 1)))
-            target = session.cursor_index - steps
+        steps = max(1, min(500, int(data.get('steps') or 1)))
         try:
-            rewind_session_to(session, target)
+            if is_archive_session(session):
+                rewind_archive_session_by(session, steps=steps, timeframe=data.get('display_tf') or session.base_timeframe)
+            elif 'target_index' in data and data['target_index'] not in (None, ''):
+                rewind_session_to(session, int(data['target_index']))
+            else:
+                rewind_session_to(session, session.cursor_index - steps)
         except ValueError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(_build_state_payload(session, display_tf=data.get('display_tf'), htf_tf=data.get('htf_tf')))
@@ -434,10 +803,9 @@ class BacktestSessionOrderCreateView(APIView):
     @extend_schema(request=OpenApiTypes.OBJECT, responses={201: OpenApiTypes.OBJECT})
     def post(self, request, pk: int):
         session = get_object_or_404(BacktestSession.objects.select_related('dataset'), pk=pk, user=request.user)
-        candles = get_session_candles(session)
-        if not candles:
+        current_candle = get_current_bar(session)
+        if not current_candle:
             return Response({'error': 'Session dataset has no candles.'}, status=status.HTTP_400_BAD_REQUEST)
-        current_candle = candles[max(0, min(len(candles) - 1, session.cursor_index))]
         data = request.data or {}
         try:
             order = place_order(
@@ -506,8 +874,9 @@ class BacktestSessionOrderCloseView(APIView):
     def post(self, request, pk: int, order_id: int):
         session = get_object_or_404(BacktestSession.objects.select_related('dataset'), pk=pk, user=request.user)
         order = get_object_or_404(BacktestOrder, pk=order_id, session=session)
-        candles = get_session_candles(session)
-        current_candle = candles[max(0, min(len(candles) - 1, session.cursor_index))]
+        current_candle = get_current_bar(session)
+        if not current_candle:
+            return Response({'error': 'Session dataset has no candles.'}, status=status.HTTP_400_BAD_REQUEST)
         data = request.data or {}
         try:
             close_order_manual(

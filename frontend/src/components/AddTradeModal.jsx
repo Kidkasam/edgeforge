@@ -286,10 +286,10 @@ const AddTradeDialog = ({ onClose, onSave, editData, isSaving, selectedAccountTy
                     <div>
                         <div className="trade-modal-badge">
                             <FileEdit size={13} />
-                            <span>{editData ? 'Update Ledger Node' : 'Record Execution'}</span>
+                            <span>{editData ? 'Edit Trade' : 'Log Trade'}</span>
                         </div>
                         <h2 id="add-trade-modal-title" className="trade-modal-title">
-                            {editData ? 'Edit Performance Node' : 'Initialize Performance Node'}
+                            {editData ? 'Edit Trade Details' : 'New Trade'}
                         </h2>
                     </div>
                     <button
@@ -317,10 +317,10 @@ const AddTradeDialog = ({ onClose, onSave, editData, isSaving, selectedAccountTy
                         {/* Account Type Selector Cards */}
                         <div className="trade-account-type-grid">
                             {[
-                                { key: 'PROP_FIRM', label: 'Prop Firm', desc: 'Funded / Evaluation', color: '#a855f7' },
-                                { key: 'DEMO', label: 'Demo / Paper', desc: 'Forward-Testing', color: '#06b6d4' },
-                                { key: 'CHALLENGE', label: 'Friend Challenge', desc: 'Contest / Gamified', color: '#f59e0b' },
-                                { key: 'LIVE', label: 'Live Personal', desc: 'Personal Capital', color: '#10b981' },
+                                { key: 'PROP_FIRM', label: 'Prop Firm', desc: 'Evaluation / Funded', color: 'var(--primary)' },
+                                { key: 'DEMO', label: 'Demo / Paper', desc: 'Forward test', color: 'var(--text-secondary)' },
+                                { key: 'CHALLENGE', label: 'Challenge', desc: 'Competition', color: 'var(--warning)' },
+                                { key: 'LIVE', label: 'Live Personal', desc: 'Personal capital', color: 'var(--success)' },
                             ].map((acc) => {
                                 const isSelected = formData.account_type === acc.key;
                                 return (
