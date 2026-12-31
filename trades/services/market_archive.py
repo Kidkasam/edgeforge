@@ -21,8 +21,11 @@ from .market_data import (
     MarketDataError,
     TIMEFRAME_SECONDS,
     fetch_binance_candles,
+    filter_fx_market_hours,
+    is_fx_or_metal_symbol,
     normalize_timeframe,
     parse_ohlc_csv,
+    session_bucket_start,
 )
 
 ARCHIVE_TIMEFRAMES: tuple[str, ...] = (
@@ -219,6 +222,22 @@ def _atomic_write_parquet(symbol: str, timeframe: str, rows: list[dict]) -> int:
     return len(sorted_times)
 
 
+def _duckdb_bucket_expr(tf: str, symbol: str, source: str = '') -> str:
+    tf_norm = normalize_timeframe(tf)
+    if is_fx_or_metal_symbol(symbol, source) and tf_norm in ('4h', '1day', '1week'):
+        shifted = "(timezone('America/New_York', to_timestamp(time)) + INTERVAL 7 HOUR)"
+        if tf_norm == '4h':
+            b_shift = f"(date_trunc('day', {shifted}) + to_hours((CAST(extract('hour' FROM {shifted}) AS BIGINT) // 4) * 4))"
+        elif tf_norm == '1day':
+            b_shift = f"date_trunc('day', {shifted})"
+        else:
+            b_shift = f"date_trunc('week', {shifted})"
+        return f"CAST(epoch(({b_shift} - INTERVAL 7 HOUR)::TIMESTAMP AT TIME ZONE 'America/New_York') AS BIGINT)"
+    if tf_norm == '1week':
+        return '((time + 259200) // 604800) * 604800 - 259200'
+    return f'(time // {TIMEFRAME_SECONDS[tf_norm]}) * {TIMEFRAME_SECONDS[tf_norm]}'
+
+
 def rebuild_rollups(symbol: str, source: str = 'ARCHIVE', base_tf: str = '1min') -> dict:
     """Build higher-timeframe Parquet rollups directly from the finest available Parquet file via DuckDB."""
     duckdb, _, _ = _import_duckdb_pyarrow()
@@ -239,11 +258,7 @@ def rebuild_rollups(symbol: str, source: str = 'ARCHIVE', base_tf: str = '1min')
             out_path = _parquet_path(canon, tf)
             tmp_path = out_path.with_suffix('.parquet.tmp')
             tmp_sql = _sql_quote_path(tmp_path)
-            if tf == '1week':
-                # Align weeks to Monday 00:00 UTC (epoch 1970-01-01 was Thursday, +3 days = Sunday/Monday offset)
-                bucket_expr = '((time + 259200) // 604800) * 604800 - 259200'
-            else:
-                bucket_expr = f'(time // {tf_sec}) * {tf_sec}'
+            bucket_expr = _duckdb_bucket_expr(tf, canon, source)
             con.execute(
                 f"""
                 COPY (
@@ -388,10 +403,8 @@ def query_archive_candles(
         and base_path.exists()
     )
 
-    if target_tf == '1week' and end_time is not None:
-        forming_bucket = ((int(end_time) + 259200) // 604800) * 604800 - 259200
-    elif end_time is not None:
-        forming_bucket = (int(end_time) // tf_sec) * tf_sec
+    if end_time is not None:
+        forming_bucket = session_bucket_start(int(end_time), target_tf, symbol=canon, provider=str(meta.get('source') or ''))
     else:
         forming_bucket = None
 
@@ -498,12 +511,8 @@ def query_archive_candle_at_or_before(symbol: str, target_time: int, timeframe: 
         con.close()
 
 
-def _bucket_start(ts: int, timeframe: str) -> int:
-    tf = normalize_timeframe(timeframe)
-    if tf == '1week':
-        return ((int(ts) + 259200) // 604800) * 604800 - 259200
-    tf_sec = TIMEFRAME_SECONDS[tf]
-    return (int(ts) // tf_sec) * tf_sec
+def _bucket_start(ts: int, timeframe: str, symbol: str = '', source: str = '') -> int:
+    return session_bucket_start(int(ts), timeframe, symbol=symbol, provider=source)
 
 
 def _bucket_close_ts(con, base_path: Path, bucket_start: int, tf_sec: int, fallback_end: Optional[int]) -> int:
@@ -559,7 +568,7 @@ def query_archive_step_target(symbol: str, timeframe: str, current_time: int, st
                 return cur_ts
             return int(rows[-1][0])
 
-        cur_bucket = _bucket_start(cur_ts, resolved_tf)
+        cur_bucket = _bucket_start(cur_ts, resolved_tf, symbol=symbol, source=str(meta.get('source') or ''))
         cur_close = _bucket_close_ts(con, base_path, cur_bucket, tf_sec, archive_end)
         if n > 0:
             # If sitting mid-candle, the first step finishes the current candle cleanly
@@ -836,6 +845,9 @@ def sync_dukascopy_1m(
         )
     if not collected:
         raise MarketDataError(f'No Dukascopy tick data returned for {dk_pair} in that date range.')
+    collected = filter_fx_market_hours(collected, canon, 'DUKASCOPY')
+    if not collected:
+        raise MarketDataError(f'No market-session Dukascopy tick data returned for {dk_pair} in that date range.')
     return write_candles_to_archive(canon, collected, source='DUKASCOPY', base_tf='1min')
 
 

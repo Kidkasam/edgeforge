@@ -1,15 +1,18 @@
 import csv
-from datetime import datetime, timezone as dt_timezone
+from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal, InvalidOperation
 import io
 import re
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import transaction
 import requests
 
 from ..models import BacktestCandle, BacktestDataset
+
+NY_TZ = ZoneInfo('America/New_York')
 
 TIMEFRAME_SECONDS = {
     '1min': 60,
@@ -46,6 +49,85 @@ BINANCE_INTERVALS = {
 
 KNOWN_FIAT_OR_METAL = ('USD', 'EUR', 'GBP', 'JPY', 'AUD', 'NZD', 'CAD', 'CHF', 'XAU', 'XAG', 'XPT', 'XPD')
 CRYPTO_QUOTES = ('USDT', 'USDC', 'BUSD', 'FDUSD')
+CRYPTO_BASES = ('BTC', 'ETH', 'SOL', 'XRP', 'BNB', 'ADA', 'DOG', 'DOGE', 'DOT', 'AVAX', 'LTC', 'LINK', 'MATIC', 'SUI')
+
+
+def is_fx_or_metal_symbol(symbol: str, provider: str = '') -> bool:
+    """Return True for spot FX and precious-metal pairs (e.g. EUR/USD, XAU/USD, GBPJPY).
+
+    Crypto pairs (24/7) and equities/ETFs return False so their session schedules remain intact.
+    """
+    prov = (provider or '').upper().strip()
+    if prov in ('BINANCE', 'BINANCE_VISION'):
+        return False
+    compact = (symbol or '').upper().strip().replace(' ', '').replace('/', '').replace('-', '').replace('_', '')
+    if not compact:
+        return False
+    if any(compact.endswith(q) and len(compact) > len(q) for q in CRYPTO_QUOTES):
+        return False
+    if len(compact) == 6 and compact[:3] in KNOWN_FIAT_OR_METAL and compact[3:] in KNOWN_FIAT_OR_METAL:
+        return True
+    if compact.endswith('USD') and compact[:-3] in CRYPTO_BASES:
+        return False
+    return False
+
+
+def is_fx_market_open(unix_ts: int) -> bool:
+    """Return True when global spot FX (OANDA / NY-close schedule) is open.
+
+    Closed: Friday 17:00 America/New_York through Sunday 17:00 America/New_York,
+    plus Christmas (Dec 24 17:00 ET – Dec 25 17:00 ET) and New Year (Dec 31 17:00 ET – Jan 1 17:00 ET).
+    """
+    dt_ny = datetime.fromtimestamp(int(unix_ts), tz=NY_TZ)
+    wd = dt_ny.weekday()
+    hr = dt_ny.hour
+    if wd == 5:
+        return False
+    if wd == 4 and hr >= 17:
+        return False
+    if wd == 6 and hr < 17:
+        return False
+    if (dt_ny.month == 12 and dt_ny.day == 24 and hr >= 17) or (dt_ny.month == 12 and dt_ny.day == 25 and hr < 17):
+        return False
+    if (dt_ny.month == 12 and dt_ny.day == 31 and hr >= 17) or (dt_ny.month == 1 and dt_ny.day == 1 and hr < 17):
+        return False
+    return True
+
+
+def filter_fx_market_hours(candles: list[dict], symbol: str, provider: str = '') -> list[dict]:
+    """Strip off-hours weekend/holiday indicative quotes from spot FX and metal candles."""
+    if not candles or not is_fx_or_metal_symbol(symbol, provider):
+        return candles
+    return [c for c in candles if is_fx_market_open(int(c['time']))]
+
+
+def session_bucket_start(unix_ts: int, timeframe: str, symbol: str = '', provider: str = '') -> int:
+    """Return canonical bucket open timestamp (UTC epoch seconds).
+
+    Spot FX/metals align 4h/1day/1week buckets to 17:00 America/New_York (OANDA / TradingView NY close,
+    yielding 5 daily bars per week). Crypto and other instruments align to 00:00 UTC (Monday for 1week).
+    """
+    tf = normalize_timeframe(timeframe)
+    ts = int(unix_ts)
+    tf_sec = TIMEFRAME_SECONDS.get(tf, 900)
+    if not is_fx_or_metal_symbol(symbol, provider) or tf_sec <= 3600:
+        if tf == '1week':
+            return ((ts + 259200) // 604800) * 604800 - 259200
+        return (ts // tf_sec) * tf_sec
+
+    dt_ny = datetime.fromtimestamp(ts, tz=NY_TZ)
+    # Shift by +7h so 17:00 America/New_York maps to 00:00 of the trading session date
+    shifted = datetime(dt_ny.year, dt_ny.month, dt_ny.day, dt_ny.hour, dt_ny.minute, dt_ny.second) + timedelta(hours=7)
+    if tf == '4h':
+        b_shift = datetime(shifted.year, shifted.month, shifted.day, (shifted.hour // 4) * 4)
+    elif tf == '1day':
+        b_shift = datetime(shifted.year, shifted.month, shifted.day)
+    elif tf == '1week':
+        mon = shifted - timedelta(days=shifted.weekday())
+        b_shift = datetime(mon.year, mon.month, mon.day)
+    else:
+        return (ts // tf_sec) * tf_sec
+    return int((b_shift - timedelta(hours=7)).replace(tzinfo=NY_TZ).timestamp())
 
 
 class MarketDataError(Exception):
@@ -195,8 +277,9 @@ def fetch_twelve_data_candles(
             'volume': _to_dec(row.get('volume')),
         })
     candles.sort(key=lambda c: c['time'])
+    candles = filter_fx_market_hours(candles, td_symbol, 'TWELVE_DATA')
     if not candles:
-        raise MarketDataError(f'No candles returned by Twelve Data for {td_symbol} ({tf}).')
+        raise MarketDataError(f'No market-session candles returned by Twelve Data for {td_symbol} ({tf}).')
     return td_symbol, candles
 
 
@@ -509,12 +592,15 @@ def fetch_or_get_dataset(
     norm_symbol = normalize_symbol_for_provider(symbol, resolved_provider)
 
     if not start_date and not end_date:
+        target_size = max(50, min(int(outputsize or 500), 5000))
+        # Spot FX feeds drop ~30% weekend/holiday bars after cleaning, so match cache proportionately
+        min_cached = int(target_size * 0.65) if is_fx_or_metal_symbol(norm_symbol, resolved_provider) else max(50, target_size - 5)
         cached = BacktestDataset.objects.filter(
             user=user,
             provider=resolved_provider,
             symbol=norm_symbol,
             timeframe=tf,
-            candles_count__gte=max(50, min(int(outputsize or 500), 5000) - 5),
+            candles_count__gte=min_cached,
         ).order_by('-created_at').first()
         if cached is not None:
             return cached, True
@@ -527,10 +613,14 @@ def fetch_or_get_dataset(
     return store_dataset_candles(user, resolved_provider, sym, tf, candles), False
 
 
-def aggregate_candles(candles: list[dict], target_timeframe: str) -> list[dict]:
-    """Aggregate lower-timeframe candles into a higher timeframe without refetching."""
+def aggregate_candles(
+    candles: list[dict],
+    target_timeframe: str,
+    symbol: str = '',
+    provider: str = '',
+) -> list[dict]:
+    """Aggregate lower-timeframe candles into a higher timeframe aligned to FX NY-close (or UTC for crypto)."""
     tf = normalize_timeframe(target_timeframe)
-    bucket = TIMEFRAME_SECONDS.get(tf, 900)
     if not candles:
         return []
 
@@ -539,7 +629,7 @@ def aggregate_candles(candles: list[dict], target_timeframe: str) -> list[dict]:
     cur: Optional[dict] = None
     for c in candles:
         t = int(c['time'])
-        b = (t // bucket) * bucket
+        b = session_bucket_start(t, tf, symbol=symbol, provider=provider)
         if cur_bucket != b:
             if cur is not None:
                 aggregated.append(cur)
@@ -650,7 +740,11 @@ def get_mtf_candles_for_session(
 
     cached = _slice_cached()
     source = 'mtf_cache'
-    covers_cursor = bool(cached) and (cutoff_ts - cached[-1]['time']) <= max(tf_sec, base_sec) * 2
+    max_gap = max(tf_sec, base_sec) * 2
+    if is_fx_or_metal_symbol(session.symbol, provider):
+        # Allow normal Fri 17:00 ET -> Sun 17:00 ET (~48h) weekend closure without redundant refetches
+        max_gap = max(max_gap, 52 * 3600)
+    covers_cursor = bool(cached) and (cutoff_ts - cached[-1]['time']) <= max_gap
 
     if provider != 'CSV' and allow_fetch and (len(cached) < 120 or not covers_cursor):
         end_dt_str = datetime.fromtimestamp(cutoff_ts, tz=dt_timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
@@ -672,7 +766,7 @@ def get_mtf_candles_for_session(
             last_cached_ts = cached[-1]['time']
             newer_base = [r for r in revealed_base_candles if int(r['time']) >= last_cached_ts]
             if newer_base:
-                tail = aggregate_candles(newer_base, tf)
+                tail = aggregate_candles(newer_base, tf, symbol=session.symbol, provider=provider)
                 if tail:
                     merged = [c for c in cached if c['time'] < tail[0]['time']]
                     merged.extend(tail)
@@ -680,5 +774,5 @@ def get_mtf_candles_for_session(
         return cached, source
 
     if tf_sec > base_sec:
-        return aggregate_candles(revealed_base_candles, tf), 'aggregated'
+        return aggregate_candles(revealed_base_candles, tf, symbol=session.symbol, provider=provider), 'aggregated'
     return revealed_base_candles, 'base'

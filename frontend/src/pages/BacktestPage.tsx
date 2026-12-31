@@ -1215,7 +1215,9 @@ export default function BacktestPage() {
                                 <div className="bt-chart-box">
                                     <div className="bt-chart-head">
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-                                            <b>{activeSym} · {displayTf} · {activeState.session.dataset_provider}</b>
+                                            <b>
+                                                {activeSym} · {displayTf} · {activeState.session.dataset_provider === 'TWELVE_DATA' ? 'Twelve Data (Indicative · NY-Close)' : activeState.session.dataset_provider}
+                                            </b>
                                             {isLoadingMore && <span className="bt-progress">Loading earlier bars...</span>}
                                             {!isLoadingMore && exhaustedTfs[displayTf] && <span className="bt-progress">Start of history</span>}
                                             {indicators.ema20 && <span className="bt-legend-ema20">EMA20</span>}

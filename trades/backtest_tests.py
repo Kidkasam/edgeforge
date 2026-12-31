@@ -26,8 +26,12 @@ from .services.market_data import (
     MarketDataError,
     aggregate_candles,
     fetch_binance_candles,
+    filter_fx_market_hours,
+    is_fx_market_open,
+    is_fx_or_metal_symbol,
     normalize_symbol_for_provider,
     parse_ohlc_csv,
+    session_bucket_start,
 )
 
 
@@ -362,11 +366,13 @@ class BacktestReplayTests(APITestCase):
         sid = sess.data['session']['id']
         cutoff_ts = sess.data['current_candle']['time']
 
-        # First 1H switch fetches 180 historical bars and strictly excludes the 15:00 future bar
+        # First 1H switch fetches 180 raw hourly bars, strips 48 closed weekend hours (Fri 22:00 -> Sun 22:00 UTC),
+        # and strictly excludes the 15:00 future bar
         st_h1 = self.client.get(f'/api/v1/backtest/sessions/{sid}/state/?display_tf=1h&fetch_mtf=1')
         self.assertEqual(st_h1.status_code, status.HTTP_200_OK)
         self.assertEqual(st_h1.data['chart_source'], 'mtf_fetched')
-        self.assertEqual(len(st_h1.data['candles']), 180)
+        self.assertEqual(len(st_h1.data['candles']), 132)
+        self.assertTrue(all(is_fx_market_open(c['time']) for c in st_h1.data['candles']))
         self.assertLessEqual(max(c['time'] for c in st_h1.data['candles']), cutoff_ts)
 
         # Second identical 1H call hits DB cache (zero extra API call!)
@@ -406,7 +412,7 @@ class BacktestReplayTests(APITestCase):
         self.assertEqual(more_h1.data['added_candles'], 20)
         self.assertTrue(more_h1.data['has_more_left'])
         self.assertEqual(more_h1.data['cursor_index'], 2)
-        self.assertEqual(len(more_h1.data['candles']), 200)
+        self.assertEqual(len(more_h1.data['candles']), 152)
 
     def test_archive_decoders_bi5_and_binance_zip_ms_us(self):
         # Dukascopy LZMA `.bi5` synthetic 20-byte big-endian ticks (`>IIIff`)
@@ -450,8 +456,8 @@ class BacktestReplayTests(APITestCase):
     def test_archive_duckdb_rollups_forming_candle_1m_fill_jump_and_load_more(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             with override_settings(MARKET_ARCHIVE_DIR=tmpdir):
-                # Build 8 hours of 1m bars across 2026-12-21 00:00..07:59 UTC (Monday)
-                start_dt = datetime(2026, 12, 21, 0, 0, tzinfo=dt_tz.utc)
+                # Build 8 hours of 1m bars starting at exact FX NY-close week open (Sun 2026-12-20 17:00 EST = 22:00 UTC)
+                start_dt = datetime(2026, 12, 20, 22, 0, tzinfo=dt_tz.utc)
                 rows = []
                 for m in range(480):
                     t = int((start_dt + timedelta(minutes=m)).timestamp())
@@ -473,9 +479,10 @@ class BacktestReplayTests(APITestCase):
                 self.assertEqual(meta['available_timeframes'], list(ARCHIVE_TIMEFRAMES))
                 self.assertEqual(meta['counts']['1min'], 480)
                 self.assertEqual(meta['counts']['4h'], 2)
+                self.assertEqual(meta['counts']['1day'], 1)
                 self.assertEqual(meta['counts']['1week'], 1)
 
-                # Verify Monday 00:00 UTC alignment on 1week bucket
+                # Verify FX NY-close alignment (Sun 17:00 EST = 22:00 UTC) on 1week bucket
                 wk, wk_more = query_archive_candles('EUR/USD', '1week', limit=10)
                 self.assertEqual(len(wk), 1)
                 self.assertFalse(wk_more)
@@ -597,3 +604,49 @@ class BacktestReplayTests(APITestCase):
                     self.client.post(f'/api/v1/backtest/sessions/{sid}/jump/', {'target_time': t_0359}, format='json').status_code,
                     status.HTTP_404_NOT_FOUND,
                 )
+
+    def test_fx_market_hours_filtering_and_ny_close_session_alignment(self):
+        self.assertTrue(is_fx_or_metal_symbol('EUR/USD', 'TWELVE_DATA'))
+        self.assertTrue(is_fx_or_metal_symbol('XAUUSD', 'DUKASCOPY'))
+        self.assertFalse(is_fx_or_metal_symbol('BTCUSDT', 'BINANCE_VISION'))
+        self.assertFalse(is_fx_or_metal_symbol('BTC/USD', 'TWELVE_DATA'))
+
+        # Winter EST: Christmas Dec 25 closed, Sat Dec 26 closed, Sun Dec 27 21:45 UTC closed, Sun 22:00 UTC open
+        sat = int(datetime(2026, 12, 26, 12, 0, tzinfo=dt_tz.utc).timestamp())
+        xmas = int(datetime(2026, 12, 25, 10, 0, tzinfo=dt_tz.utc).timestamp())
+        sun_closed = int(datetime(2026, 12, 27, 21, 45, tzinfo=dt_tz.utc).timestamp())
+        sun_open = int(datetime(2026, 12, 27, 22, 0, tzinfo=dt_tz.utc).timestamp())
+        mon_mid = int(datetime(2026, 12, 28, 12, 0, tzinfo=dt_tz.utc).timestamp())
+
+        self.assertFalse(is_fx_market_open(sat))
+        self.assertFalse(is_fx_market_open(xmas))
+        self.assertFalse(is_fx_market_open(sun_closed))
+        self.assertTrue(is_fx_market_open(sun_open))
+        self.assertTrue(is_fx_market_open(mon_mid))
+
+        raw = [
+            {'time': xmas, 'open': 1.07, 'high': 1.075, 'low': 1.068, 'close': 1.072, 'volume': 0},
+            {'time': sat, 'open': 1.073, 'high': 1.076, 'low': 1.064, 'close': 1.072, 'volume': 0},
+            {'time': sun_closed, 'open': 1.070, 'high': 1.071, 'low': 1.069, 'close': 1.070, 'volume': 0},
+            {'time': sun_open, 'open': 1.070, 'high': 1.071, 'low': 1.069, 'close': 1.070, 'volume': 0},
+            {'time': mon_mid, 'open': 1.070, 'high': 1.072, 'low': 1.067, 'close': 1.069, 'volume': 0},
+        ]
+        self.assertEqual([c['time'] for c in filter_fx_market_hours(raw, 'EUR/USD', 'TWELVE_DATA')], [sun_open, mon_mid])
+        self.assertEqual(len(filter_fx_market_hours(raw, 'BTCUSDT', 'BINANCE')), 5)
+
+        # NY-close daily/weekly alignment (OANDA standard) in winter EST and summer EDT
+        self.assertEqual(session_bucket_start(mon_mid, '1day', 'EUR/USD'), sun_open)
+        self.assertEqual(session_bucket_start(mon_mid, '1week', 'EUR/USD'), sun_open)
+        summer_open = int(datetime(2026, 7, 5, 21, 0, tzinfo=dt_tz.utc).timestamp())  # Sun 17:00 EDT
+        summer_mon = int(datetime(2026, 7, 6, 12, 0, tzinfo=dt_tz.utc).timestamp())
+        self.assertEqual(session_bucket_start(summer_mon, '1day', 'EUR/USD'), summer_open)
+        self.assertEqual(session_bucket_start(summer_mon, '1week', 'EUR/USD'), summer_open)
+
+        # Crypto weekly bucket aligns to Monday 00:00 UTC (never Thursday epoch!)
+        mon_utc = int(datetime(2026, 12, 28, 0, 0, tzinfo=dt_tz.utc).timestamp())
+        self.assertEqual(session_bucket_start(mon_mid, '1week', 'BTCUSDT', 'BINANCE'), mon_utc)
+
+        # aggregate_candles places Sun 22:00 UTC and Mon 12:00 UTC in the same FX daily candle
+        daily_fx = aggregate_candles([raw[3], raw[4]], '1day', symbol='EUR/USD')
+        self.assertEqual(len(daily_fx), 1)
+        self.assertEqual(daily_fx[0]['time'], sun_open)
