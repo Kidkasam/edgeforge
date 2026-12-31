@@ -88,17 +88,39 @@ def display_symbol(symbol: str) -> str:
 EXNESS_SYMBOL_MAP: dict[str, str] = {
     'NAS100': 'USTEC',
     'NDX': 'USTEC',
+    'US100': 'USTEC',
     'SPX500': 'US500',
     'SPX': 'US500',
     'DJ30': 'US30',
     'WS30': 'US30',
     'GER40': 'DE30',
+    'GER30': 'DE30',
     'DE40': 'DE30',
+    'FTSE100': 'UK100',
+    'CAC40': 'FR40',
+    'NIKKEI': 'JP225',
+    'HSI': 'HK50',
+    'ASX200': 'AUS200',
+    'EU50': 'STOXX50',
     'WTI': 'USOIL',
     'XTIUSD': 'USOIL',
+    'BRENT': 'UKOIL',
+    'XBRUSD': 'UKOIL',
+    'NATGAS': 'XNGUSD',
+    'NGAS': 'XNGUSD',
 }
 
-HEAVY_TICK_TOKENS = ('XAU', 'XAG', 'USTEC', 'NAS', 'NDX', 'US30', 'DJ30', 'US500', 'SPX', 'DE30', 'DE40', 'GER40', 'UK100', 'BTC', 'ETH')
+VERIFIED_EXNESS_NON_FX = frozenset({
+    'USTEC', 'US30', 'US500', 'DE30', 'UK100', 'FR40', 'JP225', 'HK50', 'AUS200', 'STOXX50', 'DXY',
+    'USOIL', 'UKOIL', 'XNGUSD',
+    'BTCUSD', 'ETHUSD', 'LTCUSD', 'XRPUSD', 'BCHUSD', 'SOLUSD', 'BNBUSD',
+})
+
+HEAVY_TICK_TOKENS = (
+    'XAU', 'XAG', 'XPT', 'XPD', 'USTEC', 'NAS', 'NDX', 'US100', 'US30', 'DJ30', 'US500', 'SPX',
+    'DE30', 'DE40', 'GER', 'UK100', 'FR40', 'JP225', 'HK50', 'AUS200', 'STOXX', 'DXY',
+    'USOIL', 'UKOIL', 'XNG', 'BTC', 'ETH', 'LTC', 'XRP', 'BCH', 'SOL', 'BNB',
+)
 
 
 def is_heavy_tick_symbol(symbol: str) -> bool:
@@ -107,7 +129,7 @@ def is_heavy_tick_symbol(symbol: str) -> bool:
 
 
 def is_likely_archive_symbol(symbol: str) -> bool:
-    """Return True for FX, metals, indices, commodities, and crypto (Exness / Binance Vision).
+    """Return True for FX, metals, indices, energy, and crypto (Exness / Binance Vision).
 
     Short US equity/ETF tickers (e.g. SPY, QQQ, AAPL) return False so they go straight to Twelve Data.
     """
@@ -116,7 +138,7 @@ def is_likely_archive_symbol(symbol: str) -> bool:
         return False
     if any(raw.endswith(q) and len(raw) > len(q) for q in CRYPTO_QUOTES):
         return True
-    if raw in EXNESS_SYMBOL_MAP or raw in ('USTEC', 'US30', 'US500', 'DE30', 'UK100', 'USOIL', 'UKOIL', 'BTCUSD', 'ETHUSD'):
+    if raw in EXNESS_SYMBOL_MAP or raw in VERIFIED_EXNESS_NON_FX:
         return True
     if len(raw) == 6 and raw[:3] in KNOWN_FIAT_OR_METAL and raw[3:] in KNOWN_FIAT_OR_METAL:
         return True
@@ -997,17 +1019,27 @@ def sync_exness_ticks_1m(
         for y, m in _iter_months(start_dt, end_dt):
             url = f'{base_url}/ticks/{ex_sym}/{y:04d}/{m:02d}/Exness_{ex_sym}_{y:04d}_{m:02d}.zip'
             zpath = Path(tmpdir) / f'{ex_sym}_{y:04d}_{m:02d}.zip'
-            try:
-                with requests.get(url, stream=True, timeout=(15, 120)) as resp:
-                    if resp.status_code != 200:
-                        continue
-                    with zpath.open('wb') as dst:
-                        for chunk in resp.iter_content(chunk_size=1024 * 1024):
-                            if chunk:
-                                dst.write(chunk)
-            except requests.RequestException:
-                continue
-            if not zpath.exists() or zpath.stat().st_size < 4:
+            downloaded = False
+            for attempt in range(2):
+                try:
+                    with requests.get(url, stream=True, timeout=(15, 120)) as resp:
+                        if resp.status_code == 404:
+                            break
+                        if resp.status_code != 200:
+                            if attempt == 0:
+                                continue
+                            break
+                        with zpath.open('wb') as dst:
+                            for chunk in resp.iter_content(chunk_size=1024 * 1024):
+                                if chunk:
+                                    dst.write(chunk)
+                        downloaded = True
+                        break
+                except requests.RequestException:
+                    zpath.unlink(missing_ok=True)
+                    if attempt == 1:
+                        break
+            if not downloaded or not zpath.exists() or zpath.stat().st_size < 4:
                 continue
             with zpath.open('rb') as check:
                 if check.read(2) != b'PK':

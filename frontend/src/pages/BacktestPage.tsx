@@ -18,6 +18,7 @@ import type {
     BacktestOrder,
     BacktestSession,
     BacktestState,
+    BacktestSymbolCategory,
     BacktestSymbolResult,
 } from '../schemas/backtest';
 
@@ -56,6 +57,18 @@ const QUICK_SYMBOLS = [
     'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'SPY', 'QQQ',
 ];
 
+const DEFAULT_SYMBOL_CATEGORIES: BacktestSymbolCategory[] = [
+    { key: 'all', label: 'All' },
+    { key: 'fx_majors', label: 'FX Majors' },
+    { key: 'fx_crosses', label: 'FX Crosses' },
+    { key: 'fx_exotics', label: 'FX Exotics' },
+    { key: 'metals', label: 'Metals' },
+    { key: 'indices', label: 'Indices' },
+    { key: 'energy', label: 'Energy' },
+    { key: 'crypto', label: 'Crypto' },
+    { key: 'stocks', label: 'Stocks / ETFs' },
+];
+
 function fmtMoney(val: number): string {
     const sign = val < 0 ? '-' : '';
     return `${sign}$${Math.abs(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -65,32 +78,52 @@ function fmtPx(val: number | null | undefined, symbol: string): string {
     if (val === null || val === undefined) return '—';
     const sym = symbol.toUpperCase();
     const digits =
-        sym.includes('XRP') || sym.includes('ADA') || sym.includes('DOG')
-            ? 4
-            : sym.includes('JPY') || sym.includes('XAU') || sym.includes('XAG')
-              ? 3
-              : sym.includes('BTC') ||
-                  sym.includes('ETH') ||
-                  sym.includes('SOL') ||
-                  sym.includes('BNB') ||
-                  sym.includes('SPY') ||
-                  sym.includes('QQQ') ||
-                  sym.includes('AAPL') ||
-                  sym.includes('NVDA') ||
-                  sym.includes('TSLA') ||
-                  sym.includes('NAS') ||
-                  sym.includes('USTEC') ||
-                  sym.includes('US30') ||
-                  sym.includes('US500') ||
-                  sym.includes('SPX') ||
-                  sym.includes('NDX') ||
-                  sym.includes('DE30') ||
-                  sym.includes('DE40') ||
-                  sym.includes('UK100') ||
-                  sym.includes('OIL') ||
-                  sym.includes('WTI')
-                ? 2
-                : 5;
+        sym.includes('PEPE') || sym.includes('SHIB') || sym.includes('BONK') || sym.includes('FLOKI')
+            ? 8
+            : sym.includes('XRP') || sym.includes('ADA') || sym.includes('DOG') || sym.includes('DOT') || sym.includes('SUI')
+              ? 4
+              : sym.includes('JPY') || sym.includes('XAU') || sym.includes('XAG') || sym.includes('DXY') || sym.includes('XNG')
+                ? 3
+                : sym.includes('BTC') ||
+                    sym.includes('ETH') ||
+                    sym.includes('SOL') ||
+                    sym.includes('BNB') ||
+                    sym.includes('LTC') ||
+                    sym.includes('BCH') ||
+                    sym.includes('XPT') ||
+                    sym.includes('XPD') ||
+                    sym.includes('SPY') ||
+                    sym.includes('QQQ') ||
+                    sym.includes('DIA') ||
+                    sym.includes('IWM') ||
+                    sym.includes('AAPL') ||
+                    sym.includes('MSFT') ||
+                    sym.includes('NVDA') ||
+                    sym.includes('TSLA') ||
+                    sym.includes('AMZN') ||
+                    sym.includes('GOOGL') ||
+                    sym.includes('META') ||
+                    sym.includes('NAS') ||
+                    sym.includes('USTEC') ||
+                    sym.includes('US100') ||
+                    sym.includes('US30') ||
+                    sym.includes('DJ30') ||
+                    sym.includes('US500') ||
+                    sym.includes('SPX') ||
+                    sym.includes('NDX') ||
+                    sym.includes('DE30') ||
+                    sym.includes('DE40') ||
+                    sym.includes('GER') ||
+                    sym.includes('UK100') ||
+                    sym.includes('FR40') ||
+                    sym.includes('JP225') ||
+                    sym.includes('HK50') ||
+                    sym.includes('AUS200') ||
+                    sym.includes('STOXX') ||
+                    sym.includes('OIL') ||
+                    sym.includes('WTI')
+                  ? 2
+                  : 5;
     return Number(val).toFixed(digits);
 }
 
@@ -151,6 +184,9 @@ export default function BacktestPage() {
     // Setup form state
     const [symbolQuery, setSymbolQuery] = useState<string>('EUR/USD');
     const [symbolResults, setSymbolResults] = useState<BacktestSymbolResult[]>([]);
+    const [symbolCategories, setSymbolCategories] = useState<BacktestSymbolCategory[]>(DEFAULT_SYMBOL_CATEGORIES);
+    const [selectedCategory, setSelectedCategory] = useState<string>('all');
+    const [catalogSearch, setCatalogSearch] = useState<string>('');
     const [tdConfigured, setTdConfigured] = useState<boolean>(true);
     const [baseTf, setBaseTf] = useState<string>('15min');
     const [outputSize, setOutputSize] = useState<number>(1500);
@@ -192,6 +228,9 @@ export default function BacktestPage() {
             setSessions(sessList);
             setDatasets(dsList);
             setSymbolResults(symInfo.results);
+            if (symInfo.categories && symInfo.categories.length > 0) {
+                setSymbolCategories(symInfo.categories);
+            }
             setTdConfigured(symInfo.twelve_data_configured);
             setArchives(archiveInfo.archives);
             return sessList;
@@ -431,13 +470,31 @@ export default function BacktestPage() {
 
     const handleSearchSymbols = async () => {
         try {
-            const res = await backtestService.searchSymbols(symbolQuery);
+            const res = await backtestService.searchSymbols(catalogSearch || symbolQuery, selectedCategory);
             setSymbolResults(res.results);
+            if (res.categories && res.categories.length > 0) {
+                setSymbolCategories(res.categories);
+            }
             setTdConfigured(res.twelve_data_configured);
         } catch {
             toast.error('Symbol lookup failed.');
         }
     };
+
+    const filteredCatalog = useMemo(() => {
+        const needle = catalogSearch.trim().toLowerCase().replace(/[/\- ]/g, '');
+        return symbolResults.filter((item) => {
+            if (selectedCategory !== 'all' && item.category && item.category !== selectedCategory) {
+                return false;
+            }
+            if (!needle) return true;
+            return (
+                item.symbol.toLowerCase().replace('/', '').includes(needle)
+                || (item.instrument_name || '').toLowerCase().replace(/[/ ]/g, '').includes(needle)
+                || (item.exchange || '').toLowerCase().includes(needle)
+            );
+        });
+    }, [catalogSearch, selectedCategory, symbolResults]);
 
     const handleCreateSession = async () => {
         setIsBusy(true);
@@ -824,21 +881,54 @@ export default function BacktestPage() {
                     </div>
 
                     {symbolResults.length > 0 && (
-                        <div style={{ marginTop: '0.6rem', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                            Matches: {symbolResults.slice(0, 8).map((r) => (
-                                <button
-                                    key={`${r.provider}-${r.symbol}`}
-                                    type="button"
-                                    className="bt-mini-btn"
-                                    style={{ marginLeft: '0.35rem', marginTop: '0.25rem' }}
-                                    onClick={() => {
-                                        setSelectedDatasetId('');
-                                        setSymbolQuery(r.symbol);
-                                    }}
-                                >
-                                    {r.symbol}
-                                </button>
-                            ))}
+                        <div className="bt-catalog-box" data-testid="backtest-symbol-catalog">
+                            <div className="bt-catalog-top">
+                                <div className="bt-cat-tabs" role="tablist" aria-label="Asset categories">
+                                    {symbolCategories.map((cat) => (
+                                        <button
+                                            key={cat.key}
+                                            type="button"
+                                            className={`bt-tf-btn ${selectedCategory === cat.key ? 'active' : ''}`}
+                                            onClick={() => setSelectedCategory(cat.key)}
+                                        >
+                                            {cat.label}
+                                        </button>
+                                    ))}
+                                </div>
+                                <span className="bt-catalog-count">
+                                    {filteredCatalog.length > 120
+                                        ? `Showing 120 of ${filteredCatalog.length} pairs`
+                                        : `${filteredCatalog.length} pairs`}
+                                </span>
+                            </div>
+
+                            <input
+                                type="search"
+                                aria-label="Filter pairs catalog"
+                                className="bt-jump-input"
+                                value={catalogSearch}
+                                onChange={(e) => setCatalogSearch(e.target.value)}
+                                placeholder="Filter 600+ pairs (e.g. GBP, JPY, XAU, NAS100, US30, BTC, PEPE, AAPL)..."
+                            />
+
+                            <div className="bt-catalog-grid">
+                                {filteredCatalog.slice(0, 120).map((r) => (
+                                    <button
+                                        key={`${r.provider}-${r.symbol}`}
+                                        type="button"
+                                        className={`bt-catalog-item ${symbolQuery === r.symbol && !selectedDatasetId ? 'active' : ''}`}
+                                        onClick={() => {
+                                            setSelectedDatasetId('');
+                                            setSymbolQuery(r.symbol);
+                                        }}
+                                    >
+                                        <span className="bt-catalog-sym">{r.symbol}</span>
+                                        <span className="bt-catalog-meta">
+                                            {r.provider} · {r.instrument_name}
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
                         </div>
                     )}
 

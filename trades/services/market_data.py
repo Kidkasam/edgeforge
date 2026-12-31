@@ -7,6 +7,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 import requests
 
@@ -47,9 +48,13 @@ BINANCE_INTERVALS = {
     '1week': '1w',
 }
 
-KNOWN_FIAT_OR_METAL = ('USD', 'EUR', 'GBP', 'JPY', 'AUD', 'NZD', 'CAD', 'CHF', 'XAU', 'XAG', 'XPT', 'XPD')
+KNOWN_FIAT_OR_METAL = (
+    'USD', 'EUR', 'GBP', 'JPY', 'AUD', 'NZD', 'CAD', 'CHF',
+    'XAU', 'XAG', 'XPT', 'XPD',
+    'MXN', 'ZAR', 'SGD', 'HKD', 'NOK', 'SEK', 'PLN', 'TRY', 'CNH', 'DKK', 'HUF', 'CZK', 'THB',
+)
 CRYPTO_QUOTES = ('USDT', 'USDC', 'BUSD', 'FDUSD')
-CRYPTO_BASES = ('BTC', 'ETH', 'SOL', 'XRP', 'BNB', 'ADA', 'DOG', 'DOGE', 'DOT', 'AVAX', 'LTC', 'LINK', 'MATIC', 'SUI')
+CRYPTO_BASES = ('BTC', 'ETH', 'SOL', 'XRP', 'BNB', 'ADA', 'DOG', 'DOGE', 'DOT', 'AVAX', 'LTC', 'BCH', 'LINK', 'MATIC', 'SUI')
 
 
 def is_fx_or_metal_symbol(symbol: str, provider: str = '') -> bool:
@@ -364,75 +369,257 @@ def fetch_binance_candles(
     return bn_symbol, candles
 
 
-def search_symbols(query: str) -> list[dict]:
-    """Search symbols via Twelve Data when configured, falling back to curated cross-asset list."""
-    q = (query or '').strip()
-    curated = [
-        {'symbol': 'EUR/USD', 'instrument_name': 'Euro / US Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'GBP/USD', 'instrument_name': 'British Pound / US Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'USD/JPY', 'instrument_name': 'US Dollar / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'GBP/JPY', 'instrument_name': 'British Pound / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'EUR/JPY', 'instrument_name': 'Euro / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'AUD/USD', 'instrument_name': 'Australian Dollar / US Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'NZD/USD', 'instrument_name': 'New Zealand Dollar / US Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'USD/CAD', 'instrument_name': 'US Dollar / Canadian Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'USD/CHF', 'instrument_name': 'US Dollar / Swiss Franc', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'EUR/GBP', 'instrument_name': 'Euro / British Pound', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'EUR/AUD', 'instrument_name': 'Euro / Australian Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'GBP/AUD', 'instrument_name': 'British Pound / Australian Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'AUD/JPY', 'instrument_name': 'Australian Dollar / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'CAD/JPY', 'instrument_name': 'Canadian Dollar / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'CHF/JPY', 'instrument_name': 'Swiss Franc / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'EUR/CAD', 'instrument_name': 'Euro / Canadian Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'GBP/CAD', 'instrument_name': 'British Pound / Canadian Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'EUR/CHF', 'instrument_name': 'Euro / Swiss Franc', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
-        {'symbol': 'XAU/USD', 'instrument_name': 'Gold Spot / US Dollar', 'instrument_type': 'Metal', 'provider': 'EXNESS'},
-        {'symbol': 'XAG/USD', 'instrument_name': 'Silver Spot / US Dollar', 'instrument_type': 'Metal', 'provider': 'EXNESS'},
-        {'symbol': 'NAS100', 'instrument_name': 'Nasdaq 100 Index (Exness USTEC)', 'instrument_type': 'Index', 'provider': 'EXNESS'},
-        {'symbol': 'US30', 'instrument_name': 'Dow Jones 30 Index', 'instrument_type': 'Index', 'provider': 'EXNESS'},
-        {'symbol': 'SPX500', 'instrument_name': 'S&P 500 Index (Exness US500)', 'instrument_type': 'Index', 'provider': 'EXNESS'},
-        {'symbol': 'DE30', 'instrument_name': 'Germany DAX Index', 'instrument_type': 'Index', 'provider': 'EXNESS'},
-        {'symbol': 'BTCUSDT', 'instrument_name': 'Bitcoin / Tether (Binance Vision)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
-        {'symbol': 'ETHUSDT', 'instrument_name': 'Ethereum / Tether (Binance Vision)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
-        {'symbol': 'SOLUSDT', 'instrument_name': 'Solana / Tether (Binance Vision)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
-        {'symbol': 'XRPUSDT', 'instrument_name': 'Ripple / Tether (Binance Vision)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
-        {'symbol': 'BNBUSDT', 'instrument_name': 'BNB / Tether (Binance Vision)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
-        {'symbol': 'SPY', 'instrument_name': 'SPDR S&P 500 ETF Trust', 'instrument_type': 'ETF', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'QQQ', 'instrument_name': 'Invesco QQQ Trust (Nasdaq-100)', 'instrument_type': 'ETF', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'AAPL', 'instrument_name': 'Apple Inc.', 'instrument_type': 'Stock', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'NVDA', 'instrument_name': 'NVIDIA Corporation', 'instrument_type': 'Stock', 'provider': 'TWELVE_DATA'},
-    ]
-    if not q:
-        return curated
+SYMBOL_CATEGORIES = (
+    {'key': 'all', 'label': 'All'},
+    {'key': 'fx_majors', 'label': 'FX Majors'},
+    {'key': 'fx_crosses', 'label': 'FX Crosses'},
+    {'key': 'fx_exotics', 'label': 'FX Exotics'},
+    {'key': 'metals', 'label': 'Metals'},
+    {'key': 'indices', 'label': 'Indices'},
+    {'key': 'energy', 'label': 'Energy'},
+    {'key': 'crypto', 'label': 'Crypto'},
+    {'key': 'stocks', 'label': 'Stocks / ETFs'},
+)
 
+
+def _fx_pair_item(raw6: str, name: str, category: str) -> dict:
+    return {
+        'symbol': f'{raw6[:3]}/{raw6[3:]}',
+        'instrument_name': name,
+        'instrument_type': category.replace('_', ' ').title(),
+        'category': category,
+        'provider': 'EXNESS',
+    }
+
+
+def _build_verified_catalog() -> list[dict]:
+    items: list[dict] = []
+    # All 28 G8 FX pairs (verified HTTP 200 on Exness tick archive)
+    majors = [
+        ('EURUSD', 'Euro / US Dollar'),
+        ('GBPUSD', 'British Pound / US Dollar'),
+        ('USDJPY', 'US Dollar / Japanese Yen'),
+        ('USDCHF', 'US Dollar / Swiss Franc'),
+        ('AUDUSD', 'Australian Dollar / US Dollar'),
+        ('USDCAD', 'US Dollar / Canadian Dollar'),
+        ('NZDUSD', 'New Zealand Dollar / US Dollar'),
+    ]
+    crosses = [
+        ('EURGBP', 'Euro / British Pound'), ('EURAUD', 'Euro / Australian Dollar'),
+        ('EURNZD', 'Euro / New Zealand Dollar'), ('EURCAD', 'Euro / Canadian Dollar'),
+        ('EURCHF', 'Euro / Swiss Franc'), ('EURJPY', 'Euro / Japanese Yen'),
+        ('GBPAUD', 'British Pound / Australian Dollar'), ('GBPNZD', 'British Pound / New Zealand Dollar'),
+        ('GBPCAD', 'British Pound / Canadian Dollar'), ('GBPCHF', 'British Pound / Swiss Franc'),
+        ('GBPJPY', 'British Pound / Japanese Yen'), ('AUDNZD', 'Australian Dollar / New Zealand Dollar'),
+        ('AUDCAD', 'Australian Dollar / Canadian Dollar'), ('AUDCHF', 'Australian Dollar / Swiss Franc'),
+        ('AUDJPY', 'Australian Dollar / Japanese Yen'), ('NZDCAD', 'New Zealand Dollar / Canadian Dollar'),
+        ('NZDCHF', 'New Zealand Dollar / Swiss Franc'), ('NZDJPY', 'New Zealand Dollar / Japanese Yen'),
+        ('CADCHF', 'Canadian Dollar / Swiss Franc'), ('CADJPY', 'Canadian Dollar / Japanese Yen'),
+        ('CHFJPY', 'Swiss Franc / Japanese Yen'),
+    ]
+    exotics = [
+        ('USDMXN', 'US Dollar / Mexican Peso'), ('USDZAR', 'US Dollar / South African Rand'),
+        ('USDSGD', 'US Dollar / Singapore Dollar'), ('USDHKD', 'US Dollar / Hong Kong Dollar'),
+        ('USDNOK', 'US Dollar / Norwegian Krone'), ('USDSEK', 'US Dollar / Swedish Krona'),
+        ('USDPLN', 'US Dollar / Polish Zloty'), ('USDTRY', 'US Dollar / Turkish Lira'),
+        ('USDCNH', 'US Dollar / Offshore Chinese Yuan'), ('USDDKK', 'US Dollar / Danish Krone'),
+        ('USDHUF', 'US Dollar / Hungarian Forint'), ('USDCZK', 'US Dollar / Czech Koruna'),
+        ('USDTHB', 'US Dollar / Thai Baht'),
+        ('EURSEK', 'Euro / Swedish Krona'), ('EURNOK', 'Euro / Norwegian Krone'),
+        ('EURPLN', 'Euro / Polish Zloty'), ('EURTRY', 'Euro / Turkish Lira'),
+        ('EURZAR', 'Euro / South African Rand'), ('EURSGD', 'Euro / Singapore Dollar'),
+        ('EURMXN', 'Euro / Mexican Peso'), ('EURHKD', 'Euro / Hong Kong Dollar'),
+        ('EURDKK', 'Euro / Danish Krone'), ('EURHUF', 'Euro / Hungarian Forint'),
+        ('EURCZK', 'Euro / Czech Koruna'),
+        ('GBPSEK', 'British Pound / Swedish Krona'), ('GBPNOK', 'British Pound / Norwegian Krone'),
+        ('GBPSGD', 'British Pound / Singapore Dollar'), ('GBPZAR', 'British Pound / South African Rand'),
+        ('GBPPLN', 'British Pound / Polish Zloty'), ('GBPTRY', 'British Pound / Turkish Lira'),
+        ('GBPMXN', 'British Pound / Mexican Peso'),
+        ('AUDSGD', 'Australian Dollar / Singapore Dollar'), ('NZDSGD', 'New Zealand Dollar / Singapore Dollar'),
+        ('CHFSGD', 'Swiss Franc / Singapore Dollar'),
+        ('SGDJPY', 'Singapore Dollar / Japanese Yen'), ('ZARJPY', 'South African Rand / Japanese Yen'),
+        ('MXNJPY', 'Mexican Peso / Japanese Yen'), ('TRYJPY', 'Turkish Lira / Japanese Yen'),
+        ('NOKJPY', 'Norwegian Krone / Japanese Yen'), ('SEKJPY', 'Swedish Krona / Japanese Yen'),
+    ]
+    metals = [
+        ('XAUUSD', 'Gold / US Dollar'), ('XAGUSD', 'Silver / US Dollar'),
+        ('XPTUSD', 'Platinum / US Dollar'), ('XPDUSD', 'Palladium / US Dollar'),
+        ('XAUEUR', 'Gold / Euro'), ('XAUGBP', 'Gold / British Pound'),
+        ('XAUAUD', 'Gold / Australian Dollar'), ('XAGEUR', 'Silver / Euro'),
+    ]
+    indices = [
+        ('NAS100', 'Nasdaq 100 Index (USTEC)', 'USTEC'),
+        ('US30', 'Dow Jones 30 Index', 'US30'),
+        ('SPX500', 'S&P 500 Index (US500)', 'US500'),
+        ('DE30', 'Germany DAX Index (DE40/GER40)', 'DE30'),
+        ('UK100', 'UK FTSE 100 Index', 'UK100'),
+        ('FR40', 'France CAC 40 Index', 'FR40'),
+        ('JP225', 'Japan Nikkei 225 Index', 'JP225'),
+        ('HK50', 'Hong Kong Hang Seng 50', 'HK50'),
+        ('AUS200', 'Australia ASX 200 Index', 'AUS200'),
+        ('STOXX50', 'Euro Stoxx 50 Index', 'STOXX50'),
+        ('DXY', 'US Dollar Index', 'DXY'),
+    ]
+    energy = [
+        ('USOIL', 'WTI Crude Oil', 'WTI'),
+        ('UKOIL', 'Brent Crude Oil', 'BRENT'),
+        ('XNGUSD', 'Natural Gas / US Dollar', 'NATGAS'),
+    ]
+    exness_crypto = [
+        ('BTC/USD', 'Bitcoin / US Dollar (Exness)'),
+        ('ETH/USD', 'Ethereum / US Dollar (Exness)'),
+        ('LTC/USD', 'Litecoin / US Dollar (Exness)'),
+        ('XRP/USD', 'Ripple / US Dollar (Exness)'),
+        ('BCH/USD', 'Bitcoin Cash / US Dollar (Exness)'),
+        ('SOL/USD', 'Solana / US Dollar (Exness)'),
+        ('BNB/USD', 'BNB / US Dollar (Exness)'),
+    ]
+    binance_core = [
+        ('BTCUSDT', 'Bitcoin / Tether (Binance Vision)'),
+        ('ETHUSDT', 'Ethereum / Tether (Binance Vision)'),
+        ('SOLUSDT', 'Solana / Tether (Binance Vision)'),
+        ('XRPUSDT', 'Ripple / Tether (Binance Vision)'),
+        ('BNBUSDT', 'BNB / Tether (Binance Vision)'),
+        ('ADAUSDT', 'Cardano / Tether (Binance Vision)'),
+        ('DOGEUSDT', 'Dogecoin / Tether (Binance Vision)'),
+        ('AVAXUSDT', 'Avalanche / Tether (Binance Vision)'),
+        ('LINKUSDT', 'Chainlink / Tether (Binance Vision)'),
+        ('DOTUSDT', 'Polkadot / Tether (Binance Vision)'),
+        ('LTCUSDT', 'Litecoin / Tether (Binance Vision)'),
+        ('SUIUSDT', 'Sui / Tether (Binance Vision)'),
+    ]
+    stocks = [
+        ('SPY', 'SPDR S&P 500 ETF Trust', 'ETF'),
+        ('QQQ', 'Invesco QQQ Trust (Nasdaq-100)', 'ETF'),
+        ('DIA', 'SPDR Dow Jones ETF', 'ETF'),
+        ('IWM', 'iShares Russell 2000 ETF', 'ETF'),
+        ('AAPL', 'Apple Inc.', 'Stock'),
+        ('MSFT', 'Microsoft Corporation', 'Stock'),
+        ('NVDA', 'NVIDIA Corporation', 'Stock'),
+        ('TSLA', 'Tesla Inc.', 'Stock'),
+        ('AMZN', 'Amazon.com Inc.', 'Stock'),
+        ('GOOGL', 'Alphabet Inc.', 'Stock'),
+        ('META', 'Meta Platforms Inc.', 'Stock'),
+    ]
+
+    for sym, name in majors:
+        items.append(_fx_pair_item(sym, name, 'fx_majors'))
+    for sym, name in crosses:
+        items.append(_fx_pair_item(sym, name, 'fx_crosses'))
+    for sym, name in exotics:
+        items.append(_fx_pair_item(sym, name, 'fx_exotics'))
+    for sym, name in metals:
+        items.append(_fx_pair_item(sym, name, 'metals'))
+    for sym, name, alias in indices:
+        items.append({'symbol': sym, 'instrument_name': name, 'instrument_type': 'Index', 'category': 'indices', 'exchange': alias, 'provider': 'EXNESS'})
+    for sym, name, alias in energy:
+        items.append({'symbol': sym, 'instrument_name': name, 'instrument_type': 'Energy', 'category': 'energy', 'exchange': alias, 'provider': 'EXNESS'})
+    for sym, name in exness_crypto:
+        items.append({'symbol': sym, 'instrument_name': name, 'instrument_type': 'Crypto', 'category': 'crypto', 'provider': 'EXNESS'})
+    for sym, name in binance_core:
+        items.append({'symbol': sym, 'instrument_name': name, 'instrument_type': 'Crypto', 'category': 'crypto', 'provider': 'BINANCE'})
+    for sym, name, itype in stocks:
+        items.append({'symbol': sym, 'instrument_name': name, 'instrument_type': itype, 'category': 'stocks', 'provider': 'TWELVE_DATA'})
+    return items
+
+
+VERIFIED_SYMBOL_CATALOG = _build_verified_catalog()
+
+
+def _get_binance_spot_usdt_symbols(fetch_live: bool = True) -> list[str]:
+    cache_key = 'edgeforge:binance_spot_usdt_pairs:v1'
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+    if not fetch_live:
+        return []
+    base_url = getattr(settings, 'BINANCE_BASE_URL', 'https://api.binance.com').rstrip('/')
+    try:
+        resp = requests.get(f'{base_url}/api/v3/exchangeInfo', params={'permissions': 'SPOT'}, timeout=5)
+        if resp.status_code != 200:
+            return []
+        symbols = sorted(
+            s['symbol']
+            for s in (resp.json().get('symbols') or [])
+            if s.get('status') == 'TRADING' and s.get('quoteAsset') == 'USDT'
+        )
+        if symbols:
+            cache.set(cache_key, symbols, timeout=86400)
+        return symbols
+    except (requests.RequestException, ValueError):
+        return []
+
+
+def search_symbols(query: str, category: str = 'all', fetch_live: bool = False) -> list[dict]:
+    """Return verified Exness (97 pairs), live Binance spot USDT (500+), and Twelve Data stocks/ETFs."""
+    q = (query or '').strip()
+    cat = (category or 'all').strip().lower()
+    if cat == '':
+        cat = 'all'
+
+    results: list[dict] = list(VERIFIED_SYMBOL_CATALOG)
+    seen = {r['symbol'].upper().replace('/', '') for r in results}
+
+    # Append all live Binance spot USDT pairs (cached 24h) when browsing All or Crypto
+    if cat in ('all', 'crypto'):
+        for bn_sym in _get_binance_spot_usdt_symbols(fetch_live=fetch_live):
+            key = bn_sym.upper()
+            if key in seen:
+                continue
+            base = bn_sym[:-4] if bn_sym.endswith('USDT') else bn_sym
+            results.append({
+                'symbol': bn_sym,
+                'instrument_name': f'{base} / Tether (Binance Vision)',
+                'instrument_type': 'Crypto',
+                'category': 'crypto',
+                'provider': 'BINANCE',
+            })
+            seen.add(key)
+
+    # Filter by category
+    if cat != 'all':
+        results = [r for r in results if r.get('category') == cat]
+
+    if not q:
+        return results
+
+    q_low = q.lower().replace('/', '').replace('-', '').replace(' ', '')
+    filtered = [
+        r for r in results
+        if q_low in r['symbol'].lower().replace('/', '')
+        or q_low in (r.get('instrument_name') or '').lower().replace('/', '').replace(' ', '')
+        or q_low in (r.get('exchange') or '').lower()
+    ]
+
+    # When querying stocks/ETFs with Twelve Data configured, augment with live Twelve Data symbol search
     api_key = getattr(settings, 'TWELVE_DATA_API_KEY', '').strip()
-    results: list[dict] = []
-    if api_key:
+    if fetch_live and api_key and cat in ('all', 'stocks'):
         base_url = getattr(settings, 'TWELVE_DATA_BASE_URL', 'https://api.twelvedata.com').rstrip('/')
+        existing = {r['symbol'].upper().replace('/', '') for r in filtered}
         try:
-            resp = requests.get(f'{base_url}/symbol_search', params={'symbol': q, 'outputsize': 20, 'apikey': api_key}, timeout=10)
+            resp = requests.get(f'{base_url}/symbol_search', params={'symbol': q, 'outputsize': 15, 'apikey': api_key}, timeout=6)
             if resp.status_code == 200:
-                for row in (resp.json().get('data') or [])[:20]:
+                for row in (resp.json().get('data') or [])[:15]:
                     sym = row.get('symbol')
                     if not sym:
                         continue
-                    results.append({
+                    norm = sym.upper().replace('/', '')
+                    if norm in existing:
+                        continue
+                    itype = row.get('instrument_type') or ''
+                    filtered.append({
                         'symbol': sym,
                         'instrument_name': row.get('instrument_name') or '',
-                        'instrument_type': row.get('instrument_type') or '',
+                        'instrument_type': itype,
+                        'category': 'stocks',
                         'exchange': row.get('exchange') or '',
                         'provider': 'TWELVE_DATA',
                     })
+                    existing.add(norm)
         except (requests.RequestException, ValueError):
             pass
 
-    q_low = q.lower().replace('/', '')
-    seen = {r['symbol'].upper() for r in results}
-    for item in curated:
-        if (q_low in item['symbol'].lower().replace('/', '') or q_low in item['instrument_name'].lower()) and item['symbol'].upper() not in seen:
-            results.append(item)
-            seen.add(item['symbol'].upper())
-    return results[:25]
+    return filtered[:200]
 
 
 def parse_ohlc_csv(content: str) -> list[dict]:

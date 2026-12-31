@@ -45,6 +45,7 @@ import type {
     BacktestLoadMoreResponse,
     BacktestSession,
     BacktestState,
+    BacktestSymbolCategory,
     BacktestSymbolResult,
 } from '../schemas/backtest';
 
@@ -470,8 +471,18 @@ export const userService = {
 };
 
 export const backtestService = {
-    searchSymbols: async (q: string): Promise<{ results: BacktestSymbolResult[]; twelve_data_configured: boolean }> => {
-        const response = await api.get('backtest/symbols/', { params: { q } });
+    searchSymbols: async (
+        q: string,
+        category?: string,
+    ): Promise<{
+        results: BacktestSymbolResult[];
+        total_count?: number;
+        categories?: BacktestSymbolCategory[];
+        twelve_data_configured: boolean;
+    }> => {
+        const params: Record<string, string> = { q };
+        if (category && category !== 'all') params.category = category;
+        const response = await api.get('backtest/symbols/', { params });
         return response.data;
     },
     getArchives: async (): Promise<{ archives: BacktestArchiveItem[]; timeframes: string[] }> => {
