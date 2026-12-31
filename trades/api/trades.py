@@ -1,3 +1,6 @@
+from datetime import datetime
+import math
+
 from drf_spectacular.utils import extend_schema
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, permissions, status, viewsets
@@ -143,26 +146,57 @@ class TradeViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='ohlc')
     def attach_ohlc(self, request, pk=None):
         trade = self.get_object()
-        candles = request.data.get('candles')
+        candles = request.data.get('candles') if isinstance(request.data, dict) else None
         if not isinstance(candles, list) or len(candles) > 2000:
             return Response(
                 {'error': 'candles must be a list of up to 2000 OHLC objects.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         cleaned = []
-        for c in candles:
+        for idx, c in enumerate(candles):
             if not isinstance(c, dict):
-                continue
+                return Response(
+                    {'error': f'Candle at index {idx} must be an object.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             try:
-                cleaned.append({
-                    'time': int(c['time']) if isinstance(c['time'], (int, float)) else str(c['time']),
-                    'open': float(c['open']),
-                    'high': float(c['high']),
-                    'low': float(c['low']),
-                    'close': float(c['close']),
-                })
-            except (KeyError, TypeError, ValueError):
-                continue
+                raw_time = c['time']
+                if isinstance(raw_time, bool):
+                    raise ValueError('Boolean timestamp is invalid.')
+                if isinstance(raw_time, (int, float)):
+                    if not math.isfinite(raw_time) or raw_time < 0 or raw_time > 4_102_444_800_000:
+                        raise ValueError('Timestamp out of supported range.')
+                    t_val = int(raw_time)
+                elif isinstance(raw_time, str):
+                    t_str = raw_time.strip()
+                    if not t_str or len(t_str) > 40:
+                        raise ValueError('Invalid timestamp string.')
+                    datetime.fromisoformat(t_str.replace('Z', '+00:00'))
+                    t_val = t_str
+                else:
+                    raise ValueError('Unsupported timestamp type.')
+
+                ohlc = {}
+                for k in ('open', 'high', 'low', 'close'):
+                    raw_px = c[k]
+                    if isinstance(raw_px, bool):
+                        raise ValueError(f'{k} must be a positive finite number.')
+                    px = float(raw_px)
+                    if not math.isfinite(px) or px <= 0:
+                        raise ValueError(f'{k} must be a positive finite number.')
+                    ohlc[k] = px
+
+                if ohlc['high'] < max(ohlc['open'], ohlc['close'], ohlc['low']):
+                    raise ValueError('high must be >= max(open, close, low).')
+                if ohlc['low'] > min(ohlc['open'], ohlc['close'], ohlc['high']):
+                    raise ValueError('low must be <= min(open, close, high).')
+
+                cleaned.append({'time': t_val, **ohlc})
+            except (KeyError, TypeError, ValueError) as exc:
+                return Response(
+                    {'error': f'Invalid OHLC candle at index {idx}: {exc}'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         trade.ohlc_data = cleaned
         trade.save(update_fields=['ohlc_data', 'updated_at'])
         return Response({'candles_count': len(cleaned)})

@@ -110,13 +110,55 @@ class BacktestSessionSerializer(serializers.ModelSerializer):
         return obj.trades.count()
 
 
+MAX_BACKTEST_CSV_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+MAX_BACKTEST_JSON_CONTENT_BYTES = 20 * 1024 * 1024
+MAX_BACKTEST_ZIP_MEMBERS = 10
+MAX_BACKTEST_ZIP_RATIO = 50
+_ZIP_RATIO_FLOOR_BYTES = 4096
+
+
 def _parse_dec(val, default=None):
     if val in (None, ''):
         return default
+    if isinstance(val, bool):
+        raise ValueError('Boolean value is not a valid number.')
     try:
-        return Decimal(str(val))
-    except (InvalidOperation, ValueError, TypeError):
+        dec = Decimal(str(val))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValueError(f'Invalid numeric value: {val!r}') from exc
+    if not dec.is_finite():
+        raise ValueError('Numeric value must be finite.')
+    return dec
+
+
+def _parse_bool(val, default: bool = False) -> bool:
+    if isinstance(val, bool):
+        return val
+    if val is None:
         return default
+    if isinstance(val, str):
+        norm = val.strip().lower()
+        if norm in ('true', '1', 'yes', 'on'):
+            return True
+        if norm in ('false', '0', 'no', 'off', ''):
+            return False
+        return default
+    if isinstance(val, (int, float)):
+        return bool(val)
+    return default
+
+
+def _validate_sync_range(source: str, start_date: str, end_date: str | None) -> None:
+    start_dt = parse_date_to_utc(start_date)
+    end_dt = parse_date_to_utc(end_date, end_of_day=True) if end_date else datetime.now(tz=dt_timezone.utc)
+    if end_dt < start_dt:
+        raise MarketDataError('end_date must be after start_date.')
+    max_days = 180 if source == 'DUKASCOPY' else 370
+    if (end_dt - start_dt).days > max_days:
+        raise MarketDataError(
+            f'Web sync caps {source} ranges at {max_days} days per request. '
+            'For multi-year backfills, run: python manage.py sync_history SYMBOL --from YYYY-MM-DD'
+        )
 
 
 def _build_state_payload(
@@ -353,10 +395,11 @@ class BacktestArchiveListView(APIView):
 class BacktestArchiveSyncView(APIView):
     permission_classes = [permissions.IsAuthenticated]
     authentication_classes = API_AUTH_CLASSES
+    throttle_scope = 'archive_sync'
 
     @extend_schema(request=OpenApiTypes.OBJECT, responses={201: OpenApiTypes.OBJECT})
     def post(self, request):
-        data = request.data or {}
+        data = request.data if isinstance(request.data, dict) else {}
         symbol = str(data.get('symbol') or '').strip()
         start_date = str(data.get('start_date') or '').strip()
         end_date = str(data.get('end_date') or '').strip() or None
@@ -365,16 +408,9 @@ class BacktestArchiveSyncView(APIView):
         if not symbol or not start_date:
             return Response({'error': 'symbol and start_date (YYYY-MM-DD) are required.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Keep web sync calls bounded so Gunicorn workers don't time out on huge Dukascopy multi-year downloads
+        # Keep web sync calls bounded across all sources (including omitted end_date and BINANCE_VISION)
         try:
-            start_dt = parse_date_to_utc(start_date)
-            end_dt = parse_date_to_utc(end_date, end_of_day=True) if end_date else None
-            max_days = 180 if source == 'DUKASCOPY' else 370
-            if end_dt and (end_dt - start_dt).days > max_days and source != 'BINANCE_VISION':
-                return Response(
-                    {'error': f'Web sync caps {source} ranges at {max_days} days per request. For multi-year backfills, run: python manage.py sync_history SYMBOL --from YYYY-MM-DD'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+            _validate_sync_range(source, start_date, end_date)
             meta = sync_archive_history(symbol, start_date, end_date, source=source)
         except MarketDataError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -388,35 +424,67 @@ class BacktestDatasetUploadCsvView(APIView):
 
     @extend_schema(request=OpenApiTypes.OBJECT, responses={201: BacktestDatasetSerializer})
     def post(self, request):
-        symbol = str(request.data.get('symbol') or 'CUSTOM').strip().upper()[:32]
-        timeframe = str(request.data.get('timeframe') or '15min').strip()
-        label = str(request.data.get('label') or '').strip()
-        save_to_archive = str(request.data.get('save_to_archive') or '').lower() in ('1', 'true', 'yes')
+        data = request.data if isinstance(request.data, dict) else {}
+        symbol = str(data.get('symbol') or 'CUSTOM').strip().upper()[:32]
+        timeframe = str(data.get('timeframe') or '15min').strip()
+        label = str(data.get('label') or '').strip()
+        save_to_archive = _parse_bool(data.get('save_to_archive'), False)
         uploaded = request.FILES.get('file')
         if uploaded is not None:
             if uploaded.size > 50 * 1024 * 1024:
                 return Response({'error': 'CSV/ZIP file must be 50 MB or smaller.'}, status=status.HTTP_400_BAD_REQUEST)
-            raw_bytes = uploaded.read()
+            raw_bytes = uploaded.read(50 * 1024 * 1024 + 1)
+            if len(raw_bytes) > 50 * 1024 * 1024:
+                return Response({'error': 'CSV/ZIP file must be 50 MB or smaller.'}, status=status.HTTP_400_BAD_REQUEST)
             if (uploaded.name or '').lower().endswith('.zip'):
                 try:
                     with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                        members = [info for info in zf.infolist() if not info.is_dir()]
+                        if len(members) > MAX_BACKTEST_ZIP_MEMBERS:
+                            return Response(
+                                {'error': f'ZIP file must not contain more than {MAX_BACKTEST_ZIP_MEMBERS} files.'},
+                                status=status.HTTP_400_BAD_REQUEST,
+                            )
+                        for info in members:
+                            fname = info.filename
+                            if '\x00' in fname or fname.startswith(('/', '\\')) or '\\' in fname or '..' in fname.split('/'):
+                                return Response({'error': 'ZIP file contains disallowed member path.'}, status=status.HTTP_400_BAD_REQUEST)
                         csv_infos = [
-                            info for info in zf.infolist()
-                            if not info.is_dir()
-                            and info.filename.lower().endswith(('.csv', '.txt', '.tsv'))
+                            info for info in members
+                            if info.filename.lower().endswith(('.csv', '.txt', '.tsv'))
                             and 'readme' not in info.filename.lower()
                         ]
                         if not csv_infos:
                             return Response({'error': 'ZIP file contains no CSV/TXT data file.'}, status=status.HTTP_400_BAD_REQUEST)
-                        if csv_infos[0].file_size > 200 * 1024 * 1024:
-                            return Response({'error': 'Extracted CSV must be 200 MB or smaller.'}, status=status.HTTP_400_BAD_REQUEST)
-                        content = zf.read(csv_infos[0]).decode('utf-8', errors='replace')
+                        buf = io.BytesIO()
+                        total_out = 0
+                        comp_base = max(1, len(raw_bytes))
+                        with zf.open(csv_infos[0], 'r') as src:
+                            while True:
+                                chunk = src.read(64 * 1024)
+                                if not chunk:
+                                    break
+                                total_out += len(chunk)
+                                if total_out > MAX_BACKTEST_CSV_ZIP_UNCOMPRESSED_BYTES:
+                                    return Response(
+                                        {'error': 'Extracted CSV must be 100 MB or smaller.'},
+                                        status=status.HTTP_400_BAD_REQUEST,
+                                    )
+                                if total_out > _ZIP_RATIO_FLOOR_BYTES and total_out > comp_base * MAX_BACKTEST_ZIP_RATIO:
+                                    return Response(
+                                        {'error': 'ZIP archive exceeded maximum allowed compression ratio.'},
+                                        status=status.HTTP_400_BAD_REQUEST,
+                                    )
+                                buf.write(chunk)
+                        content = buf.getvalue().decode('utf-8', errors='replace')
                 except zipfile.BadZipFile:
                     return Response({'error': 'Uploaded ZIP archive is invalid.'}, status=status.HTTP_400_BAD_REQUEST)
             else:
                 content = raw_bytes.decode('utf-8', errors='replace')
         else:
-            content = str(request.data.get('content') or '')
+            content = str(data.get('content') or '')
+            if len(content.encode('utf-8')) > MAX_BACKTEST_JSON_CONTENT_BYTES:
+                return Response({'error': 'CSV content must be 20 MB or smaller.'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             if save_to_archive:
@@ -528,6 +596,10 @@ class BacktestSessionListCreateView(APIView):
                             default_days = 30 if is_heavy_tick_symbol(canon) else 60
                             sync_start = (now_utc - timedelta(days=default_days)).strftime('%Y-%m-%d')
                         sync_src = 'AUTO' if provider in ('AUTO', 'ARCHIVE') else provider
+                        try:
+                            _validate_sync_range(sync_src, sync_start, sync_end)
+                        except MarketDataError as exc:
+                            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
                         meta = sync_archive_history(symbol, sync_start, sync_end, source=sync_src)
 
                     sym_disp = display_symbol(canon)
@@ -575,7 +647,14 @@ class BacktestSessionListCreateView(APIView):
                 except MarketDataError as exc:
                     return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
-        starting_bal = _parse_dec(data.get('starting_balance'), Decimal('100000.00'))
+        try:
+            starting_bal = _parse_dec(data.get('starting_balance'), Decimal('100000.00'))
+            comm_per_lot = _parse_dec(data.get('commission_per_lot'), Decimal('0.00'))
+            spread_pips = _parse_dec(data.get('spread_pips'), Decimal('0.00'))
+            quote_rate = _parse_dec(data.get('quote_to_account_rate'), Decimal('1.000000'))
+            contract_override = _parse_dec(data.get('contract_size_override'), None)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         if starting_bal is None or starting_bal <= 0:
             return Response({'error': 'starting_balance must be positive.'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -600,10 +679,10 @@ class BacktestSessionListCreateView(APIView):
             base_timeframe=requested_tf if archive_symbol else dataset.timeframe,
             starting_balance=starting_bal,
             current_balance=starting_bal,
-            commission_per_lot=max(Decimal('0.00'), _parse_dec(data.get('commission_per_lot'), Decimal('0.00'))),
-            spread_pips=max(Decimal('0.00'), _parse_dec(data.get('spread_pips'), Decimal('0.00'))),
-            quote_to_account_rate=max(Decimal('0.000001'), _parse_dec(data.get('quote_to_account_rate'), Decimal('1.000000'))),
-            contract_size_override=_parse_dec(data.get('contract_size_override'), None),
+            commission_per_lot=max(Decimal('0.00'), comm_per_lot),
+            spread_pips=max(Decimal('0.00'), spread_pips),
+            quote_to_account_rate=max(Decimal('0.000001'), quote_rate),
+            contract_size_override=contract_override,
             cursor_index=cursor_idx,
             current_time=initial_current_time,
         )
@@ -630,7 +709,10 @@ class BacktestSessionDetailView(APIView):
                 if field == 'name':
                     session.name = str(request.data[field]).strip()[:120] or session.name
                 else:
-                    val = _parse_dec(request.data[field])
+                    try:
+                        val = _parse_dec(request.data[field])
+                    except ValueError as exc:
+                        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
                     if val is not None and val >= 0:
                         setattr(session, field, val)
         session.save()
@@ -853,7 +935,7 @@ class BacktestSessionOrderDetailView(APIView):
                 order,
                 stop_loss=_parse_dec(data.get('stop_loss')) if 'stop_loss' in data else None,
                 take_profit=_parse_dec(data.get('take_profit')) if 'take_profit' in data else None,
-                breakeven=bool(data.get('breakeven')),
+                breakeven=_parse_bool(data.get('breakeven'), False),
             )
         except ValueError as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)

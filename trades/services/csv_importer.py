@@ -86,14 +86,19 @@ PRESET_COLUMN_MAPS = {
 }
 
 
+MAX_IMPORT_TEXT_BYTES = 10 * 1024 * 1024
+MAX_IMPORT_ROWS = 20_000
+
+
 class _HtmlTableParser(HTMLParser):
     """Minimal stdlib HTML table extractor for MT4/MT5 exported HTML statements."""
 
-    def __init__(self):
+    def __init__(self, max_rows: int = MAX_IMPORT_ROWS + 50):
         super().__init__()
         self.in_row = False
         self.in_cell = False
         self.rows: list[list[str]] = []
+        self._max_rows = max_rows
         self._current_row: list[str] = []
         self._current_cell: list[str] = []
 
@@ -116,6 +121,8 @@ class _HtmlTableParser(HTMLParser):
         elif tag == 'tr' and self.in_row:
             self.in_row = False
             if any(cell for cell in self._current_row):
+                if len(self.rows) >= self._max_rows:
+                    raise ValueError(f'HTML statement exceeds maximum allowed row count ({MAX_IMPORT_ROWS}).')
                 self.rows.append(self._current_row)
 
 
@@ -193,6 +200,8 @@ def _infer_session(dt: datetime) -> str:
 
 
 def _extract_rows_from_content(content: str, filename: str = '') -> list[dict[str, str]]:
+    if len(content.encode('utf-8')) > MAX_IMPORT_TEXT_BYTES:
+        raise ValueError('Import content must not exceed 10 MB.')
     trimmed = content.strip()
     if not trimmed:
         return []
@@ -224,6 +233,8 @@ def _extract_rows_from_content(content: str, filename: str = '') -> list[dict[st
         for row in parser.rows[header_idx + 1:]:
             if len(row) < 3:
                 continue
+            if len(result) >= MAX_IMPORT_ROWS:
+                raise ValueError(f'Import exceeds maximum allowed row count ({MAX_IMPORT_ROWS}).')
             item = {unique_headers[i]: row[i] for i in range(min(len(unique_headers), len(row)))}
             result.append(item)
         return result
@@ -235,6 +246,8 @@ def _extract_rows_from_content(content: str, filename: str = '') -> list[dict[st
     for raw_row in reader:
         normalized = {_normalize_header(k): (v or '').strip() for k, v in raw_row.items() if k is not None}
         if any(normalized.values()):
+            if len(rows) >= MAX_IMPORT_ROWS:
+                raise ValueError(f'Import exceeds maximum allowed row count ({MAX_IMPORT_ROWS}).')
             rows.append(normalized)
     return rows
 

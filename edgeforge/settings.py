@@ -24,9 +24,14 @@ DEBUG = os.getenv('DEBUG', 'False').lower() in ('true', '1', 'yes')
 # SECURITY WARNING: keep the secret key used in production secret!
 _raw_secret = os.getenv('SECRET_KEY', '').strip()
 if not DEBUG:
-    if not _raw_secret or _raw_secret.startswith('django-insecure-') or _raw_secret == 'replace-with-50-plus-char-random-secret-key':
+    if (
+        not _raw_secret
+        or len(_raw_secret) < 32
+        or _raw_secret.startswith('django-insecure-')
+        or _raw_secret == 'replace-with-50-plus-char-random-secret-key'
+    ):
         raise ImproperlyConfigured(
-            'SECRET_KEY environment variable must be set to a strong non-insecure value when DEBUG=False.'
+            'SECRET_KEY environment variable must be set to a strong non-insecure value of at least 32 characters when DEBUG=False.'
         )
     SECRET_KEY = _raw_secret
 else:
@@ -34,9 +39,11 @@ else:
 
 ALLOWED_HOSTS = [
     h.strip()
-    for h in os.getenv('ALLOWED_HOSTS', 'edgeforge-ct0r.onrender.com,localhost,127.0.0.1,testserver').split(',')
+    for h in os.getenv('ALLOWED_HOSTS', 'edgeforge-ct0r.onrender.com,localhost,127.0.0.1').split(',')
     if h.strip()
 ]
+if (DEBUG or 'test' in sys.argv) and 'testserver' not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append('testserver')
 
 
 # Application definition
@@ -99,6 +106,9 @@ REST_FRAMEWORK = {
         'auth_burst': '20/minute',
         'password_reset_request': '5/minute',
         'password_reset_confirm': '20/minute',
+        'archive_sync': os.getenv('THROTTLE_ARCHIVE_SYNC_RATE', '5/minute'),
+        'broker_webhook': os.getenv('THROTTLE_BROKER_WEBHOOK_RATE', '60/minute'),
+        'stripe_webhook': os.getenv('THROTTLE_STRIPE_WEBHOOK_RATE', '60/minute'),
     },
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 10,
@@ -119,7 +129,7 @@ JWT_REFRESH_COOKIE_NAME = os.getenv('JWT_REFRESH_COOKIE_NAME', 'edgeforge_refres
 JWT_REFRESH_COOKIE_HTTPONLY = True
 JWT_REFRESH_COOKIE_SECURE = not DEBUG
 JWT_REFRESH_COOKIE_SAMESITE = 'None' if not DEBUG else 'Lax'
-JWT_REFRESH_COOKIE_PATH = '/api/'
+JWT_REFRESH_COOKIE_PATH = '/api/v1/auth/'
 
 SPECTACULAR_SETTINGS = {
     'TITLE': 'EdgeForge API',
@@ -343,8 +353,9 @@ EMAIL_PORT = int(os.getenv('EMAIL_PORT', 587))
 EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True') == 'True'
 EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
-DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'noreply@edgeforge.com')
-EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', 5))
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'EdgeForge <noreply@edgeforge.app>')
+EMAIL_REPLY_TO = os.getenv('EMAIL_REPLY_TO', '').strip()
+EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', 10))
 
 # Resend Transactional Email & Frontend URL
 RESEND_API_KEY = os.getenv('RESEND_API_KEY', '')

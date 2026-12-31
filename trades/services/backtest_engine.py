@@ -1,7 +1,20 @@
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Optional
 
 from django.db import transaction
+
+MAX_LOT_SIZE = Decimal('1000')
+MAX_RISK_PCT = Decimal('100')
+
+
+def _to_finite_decimal(val, field_name: str) -> Decimal:
+    try:
+        dec = val if isinstance(val, Decimal) else Decimal(str(val))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValueError(f'{field_name} must be a valid finite number.') from exc
+    if not dec.is_finite():
+        raise ValueError(f'{field_name} must be a valid finite number.')
+    return dec
 
 from ..models import BacktestCandle, BacktestOrder, BacktestSession, BacktestTrade
 from .market_archive import (
@@ -111,6 +124,11 @@ def compute_lot_size_for_risk(
     entry_price: Decimal,
     stop_loss: Decimal,
 ) -> Decimal:
+    risk_pct = _to_finite_decimal(risk_pct, 'risk_pct')
+    entry_price = _to_finite_decimal(entry_price, 'entry_price')
+    stop_loss = _to_finite_decimal(stop_loss, 'stop_loss')
+    if risk_pct > MAX_RISK_PCT:
+        raise ValueError(f'risk_pct must not exceed {MAX_RISK_PCT}.')
     if risk_pct <= 0 or entry_price <= 0 or stop_loss <= 0:
         return Decimal('0.10')
     distance = abs(entry_price - stop_loss)
@@ -123,7 +141,7 @@ def compute_lot_size_for_risk(
     if per_lot_risk <= 0:
         return Decimal('0.10')
     lots = (risk_dollars / per_lot_risk).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-    return max(Decimal('0.01'), lots)
+    return min(MAX_LOT_SIZE, max(Decimal('0.01'), lots))
 
 
 def get_session_candles(session: BacktestSession) -> list[BacktestCandle]:
@@ -131,18 +149,23 @@ def get_session_candles(session: BacktestSession) -> list[BacktestCandle]:
 
 
 def _validate_order_levels(side: str, entry: Decimal, sl: Optional[Decimal], tp: Optional[Decimal]) -> None:
+    entry = _to_finite_decimal(entry, 'entry_price')
     if entry <= 0:
         raise ValueError('Entry price must be greater than 0.')
-    if sl is not None and sl > 0:
-        if side == 'BUY' and sl >= entry:
-            raise ValueError('Stop loss must be below entry price for a BUY order.')
-        if side == 'SELL' and sl <= entry:
-            raise ValueError('Stop loss must be above entry price for a SELL order.')
-    if tp is not None and tp > 0:
-        if side == 'BUY' and tp <= entry:
-            raise ValueError('Take profit must be above entry price for a BUY order.')
-        if side == 'SELL' and tp >= entry:
-            raise ValueError('Take profit must be below entry price for a SELL order.')
+    if sl is not None:
+        sl = _to_finite_decimal(sl, 'stop_loss')
+        if sl > 0:
+            if side == 'BUY' and sl >= entry:
+                raise ValueError('Stop loss must be below entry price for a BUY order.')
+            if side == 'SELL' and sl <= entry:
+                raise ValueError('Stop loss must be above entry price for a SELL order.')
+    if tp is not None:
+        tp = _to_finite_decimal(tp, 'take_profit')
+        if tp > 0:
+            if side == 'BUY' and tp <= entry:
+                raise ValueError('Take profit must be above entry price for a BUY order.')
+            if side == 'SELL' and tp >= entry:
+                raise ValueError('Take profit must be below entry price for a SELL order.')
 
 
 def _close_order_slice(
@@ -229,22 +252,33 @@ def place_order(
         status_val = 'OPEN'
         opened_time = int(current_candle.time)
     else:
-        if entry_price is None or entry_price <= 0:
+        if entry_price is None:
             raise ValueError('Pending LIMIT/STOP orders require a positive entry_price.')
-        fill_px = _q6(Decimal(str(entry_price)))
+        ep_dec = _to_finite_decimal(entry_price, 'entry_price')
+        if ep_dec <= 0:
+            raise ValueError('Pending LIMIT/STOP orders require a positive entry_price.')
+        fill_px = _q6(ep_dec)
         status_val = 'PENDING'
         opened_time = None
 
-    sl_val = _q6(Decimal(str(stop_loss))) if stop_loss not in (None, '', 0, '0') and Decimal(str(stop_loss)) > 0 else None
-    tp_val = _q6(Decimal(str(take_profit))) if take_profit not in (None, '', 0, '0') and Decimal(str(take_profit)) > 0 else None
+    sl_dec = _to_finite_decimal(stop_loss, 'stop_loss') if stop_loss not in (None, '') else None
+    tp_dec = _to_finite_decimal(take_profit, 'take_profit') if take_profit not in (None, '') else None
+    sl_val = _q6(sl_dec) if sl_dec is not None and sl_dec > 0 else None
+    tp_val = _q6(tp_dec) if tp_dec is not None and tp_dec > 0 else None
     _validate_order_levels(side_u, fill_px, sl_val, tp_val)
 
-    if (lot_size is None or Decimal(str(lot_size)) <= 0) and risk_pct and Decimal(str(risk_pct)) > 0 and sl_val:
-        lots = compute_lot_size_for_risk(session, Decimal(str(risk_pct)), fill_px, sl_val)
+    lot_dec = _to_finite_decimal(lot_size, 'lot_size') if lot_size not in (None, '') else None
+    risk_dec = _to_finite_decimal(risk_pct, 'risk_pct') if risk_pct not in (None, '') else None
+    if risk_dec is not None and risk_dec > MAX_RISK_PCT:
+        raise ValueError(f'risk_pct must not exceed {MAX_RISK_PCT}.')
+    if (lot_dec is None or lot_dec <= 0) and risk_dec is not None and risk_dec > 0 and sl_val:
+        lots = compute_lot_size_for_risk(session, risk_dec, fill_px, sl_val)
     else:
-        lots = Decimal(str(lot_size or '0'))
+        lots = lot_dec if lot_dec is not None else Decimal('0')
     if lots <= 0:
         raise ValueError('lot_size must be positive (or provide risk_pct with stop_loss).')
+    if lots > MAX_LOT_SIZE:
+        raise ValueError(f'lot_size must not exceed {MAX_LOT_SIZE}.')
 
     lots = lots.quantize(Decimal('0.0001'))
     risk_amt = calc_risk_amount(session, side_u, lots, fill_px, sl_val)
@@ -448,7 +482,10 @@ def close_order_manual(
     base_px = Decimal(str(current_candle.close))
     exit_px = _q6(max(Decimal('0.000001'), base_px - half_spread) if order.side == 'BUY' else base_px + half_spread)
 
-    lots_to_close = Decimal(str(close_lots)) if close_lots and Decimal(str(close_lots)) > 0 else order.lot_size
+    close_dec = _to_finite_decimal(close_lots, 'close_lots') if close_lots not in (None, '') else None
+    lots_to_close = close_dec if close_dec is not None and close_dec > 0 else order.lot_size
+    if lots_to_close > MAX_LOT_SIZE:
+        raise ValueError(f'close_lots must not exceed {MAX_LOT_SIZE}.')
     if lots_to_close > order.lot_size:
         lots_to_close = order.lot_size
     reason = 'PARTIAL' if lots_to_close < order.lot_size else 'MANUAL'
@@ -467,12 +504,14 @@ def modify_order(
     if order.status not in ('OPEN', 'PENDING'):
         raise ValueError('Only OPEN or PENDING orders can be modified.')
 
+    sl_dec = _to_finite_decimal(stop_loss, 'stop_loss') if stop_loss not in (None, '') else None
+    tp_dec = _to_finite_decimal(take_profit, 'take_profit') if take_profit not in (None, '') else None
     new_sl = order.entry_price if breakeven else (
-        _q6(Decimal(str(stop_loss))) if stop_loss not in (None, '') and Decimal(str(stop_loss)) > 0 else None
+        _q6(sl_dec) if sl_dec is not None and sl_dec > 0 else None
         if stop_loss is not None else order.stop_loss
     )
     new_tp = (
-        _q6(Decimal(str(take_profit))) if take_profit not in (None, '') and Decimal(str(take_profit)) > 0 else None
+        _q6(tp_dec) if tp_dec is not None and tp_dec > 0 else None
         if take_profit is not None else order.take_profit
     )
     if not breakeven:
