@@ -1,4 +1,7 @@
+from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal, InvalidOperation
+import io
+import zipfile
 
 from django.conf import settings
 from django.shortcuts import get_object_or_404
@@ -31,6 +34,8 @@ from ..services.market_archive import (
     display_symbol,
     get_archive_meta,
     import_csv_to_archive,
+    is_heavy_tick_symbol,
+    is_likely_archive_symbol,
     list_archived_symbols,
     parse_date_to_utc,
     query_archive_candles,
@@ -354,9 +359,10 @@ class BacktestArchiveSyncView(APIView):
         try:
             start_dt = parse_date_to_utc(start_date)
             end_dt = parse_date_to_utc(end_date, end_of_day=True) if end_date else None
-            if end_dt and (end_dt - start_dt).days > 180 and source != 'BINANCE_VISION':
+            max_days = 180 if source == 'DUKASCOPY' else 370
+            if end_dt and (end_dt - start_dt).days > max_days and source != 'BINANCE_VISION':
                 return Response(
-                    {'error': 'Web sync caps Dukascopy ranges at 180 days per request. For multi-year backfills, run: python manage.py sync_history SYMBOL --from YYYY-MM-DD'},
+                    {'error': f'Web sync caps {source} ranges at {max_days} days per request. For multi-year backfills, run: python manage.py sync_history SYMBOL --from YYYY-MM-DD'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             meta = sync_archive_history(symbol, start_date, end_date, source=source)
@@ -379,8 +385,26 @@ class BacktestDatasetUploadCsvView(APIView):
         uploaded = request.FILES.get('file')
         if uploaded is not None:
             if uploaded.size > 50 * 1024 * 1024:
-                return Response({'error': 'CSV file must be 50 MB or smaller.'}, status=status.HTTP_400_BAD_REQUEST)
-            content = uploaded.read().decode('utf-8', errors='replace')
+                return Response({'error': 'CSV/ZIP file must be 50 MB or smaller.'}, status=status.HTTP_400_BAD_REQUEST)
+            raw_bytes = uploaded.read()
+            if (uploaded.name or '').lower().endswith('.zip'):
+                try:
+                    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                        csv_infos = [
+                            info for info in zf.infolist()
+                            if not info.is_dir()
+                            and info.filename.lower().endswith(('.csv', '.txt', '.tsv'))
+                            and 'readme' not in info.filename.lower()
+                        ]
+                        if not csv_infos:
+                            return Response({'error': 'ZIP file contains no CSV/TXT data file.'}, status=status.HTTP_400_BAD_REQUEST)
+                        if csv_infos[0].file_size > 200 * 1024 * 1024:
+                            return Response({'error': 'Extracted CSV must be 200 MB or smaller.'}, status=status.HTTP_400_BAD_REQUEST)
+                        content = zf.read(csv_infos[0]).decode('utf-8', errors='replace')
+                except zipfile.BadZipFile:
+                    return Response({'error': 'Uploaded ZIP archive is invalid.'}, status=status.HTTP_400_BAD_REQUEST)
+            else:
+                content = raw_bytes.decode('utf-8', errors='replace')
         else:
             content = str(request.data.get('content') or '')
 
@@ -471,22 +495,75 @@ class BacktestSessionListCreateView(APIView):
             symbol = str(data.get('symbol') or 'EUR/USD').strip()
             timeframe = str(data.get('timeframe') or '15min').strip()
             provider = str(data.get('provider') or 'AUTO').strip().upper()
-            try:
-                outputsize = int(data.get('outputsize') or 1500)
-            except (TypeError, ValueError):
-                outputsize = 1500
-            try:
-                dataset, _ = fetch_or_get_dataset(
-                    request.user,
-                    symbol=symbol,
-                    timeframe=timeframe,
-                    provider=provider,
-                    outputsize=outputsize,
-                    start_date=(str(data.get('start_date')).strip() if data.get('start_date') else None),
-                    end_date=(str(data.get('end_date')).strip() if data.get('end_date') else None),
-                )
-            except MarketDataError as exc:
-                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            req_start = str(data.get('start_date')).strip() if data.get('start_date') else None
+            req_end = str(data.get('end_date')).strip() if data.get('end_date') else None
+            use_archive_first = provider in ('AUTO', 'ARCHIVE', 'EXNESS', 'BINANCE_VISION', 'DUKASCOPY') and is_likely_archive_symbol(symbol)
+
+            dataset = None
+            if use_archive_first:
+                try:
+                    canon = canonical_symbol(symbol)
+                    meta = get_archive_meta(canon)
+                    needs_sync = meta is None
+                    if not needs_sync and req_start and meta.get('start_time'):
+                        req_start_ts = int(parse_date_to_utc(req_start).timestamp())
+                        if req_start_ts < int(meta['start_time']) - 86400:
+                            needs_sync = True
+                    if needs_sync:
+                        now_utc = datetime.now(tz=dt_timezone.utc)
+                        sync_end = req_end or now_utc.strftime('%Y-%m-%d')
+                        if req_start:
+                            sync_start = req_start
+                        else:
+                            default_days = 30 if is_heavy_tick_symbol(canon) else 60
+                            sync_start = (now_utc - timedelta(days=default_days)).strftime('%Y-%m-%d')
+                        sync_src = 'AUTO' if provider in ('AUTO', 'ARCHIVE') else provider
+                        meta = sync_archive_history(symbol, sync_start, sync_end, source=sync_src)
+
+                    sym_disp = display_symbol(canon)
+                    base_tf = meta.get('base_timeframe') or '1min'
+                    dataset, _ = BacktestDataset.objects.update_or_create(
+                        user=request.user,
+                        provider='ARCHIVE',
+                        symbol=sym_disp,
+                        timeframe=base_tf,
+                        defaults={
+                            'label': f"{sym_disp} Local Archive ({meta.get('source', 'ARCHIVE')})",
+                            'start_time': meta.get('start_time'),
+                            'end_time': meta.get('end_time'),
+                            'candles_count': int((meta.get('counts') or {}).get(base_tf, 0)),
+                        },
+                    )
+                    archive_symbol = sym_disp
+                    start_ts = int(meta.get('start_time') or 0)
+                    end_ts = int(meta.get('end_time') or 0)
+                    if req_start:
+                        req_dt = parse_date_to_utc(req_start, end_of_day=False)
+                        initial_current_time = max(start_ts, min(end_ts, int(req_dt.timestamp())))
+                    else:
+                        initial_current_time = start_ts + int((end_ts - start_ts) * 0.7) if end_ts > start_ts else start_ts
+                except MarketDataError:
+                    # Fall back cleanly to Twelve Data / Binance REST when an exotic pair isn't in Exness/Binance Vision
+                    dataset = None
+
+            if dataset is None:
+                try:
+                    outputsize = int(data.get('outputsize') or 1500)
+                except (TypeError, ValueError):
+                    outputsize = 1500
+                try:
+                    fallback_provider = 'AUTO' if provider in ('ARCHIVE', 'EXNESS', 'BINANCE_VISION', 'DUKASCOPY') else provider
+                    dataset, _ = fetch_or_get_dataset(
+                        request.user,
+                        symbol=symbol,
+                        timeframe=timeframe,
+                        provider=fallback_provider,
+                        outputsize=outputsize,
+                        start_date=req_start,
+                        end_date=req_end,
+                    )
+                except MarketDataError as exc:
+                    return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         starting_bal = _parse_dec(data.get('starting_balance'), Decimal('100000.00'))
         if starting_bal is None or starting_bal <= 0:

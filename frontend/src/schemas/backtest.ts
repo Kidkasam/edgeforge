@@ -12,7 +12,7 @@ export interface BacktestSymbolResult {
     instrument_name: string;
     instrument_type: string;
     exchange?: string;
-    provider: 'TWELVE_DATA' | 'BINANCE' | 'CSV';
+    provider: 'TWELVE_DATA' | 'BINANCE' | 'CSV' | 'EXNESS' | 'ARCHIVE';
 }
 
 export interface BacktestArchiveItem {

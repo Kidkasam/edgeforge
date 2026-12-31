@@ -50,7 +50,11 @@ const HTF_OPTIONS = [
     { value: '1week', label: '1W' },
 ];
 
-const QUICK_SYMBOLS = ['EUR/USD', 'GBP/USD', 'USD/JPY', 'XAU/USD', 'GBP/JPY', 'BTCUSDT', 'ETHUSDT', 'SPY', 'QQQ'];
+const QUICK_SYMBOLS = [
+    'EUR/USD', 'GBP/USD', 'USD/JPY', 'EUR/JPY', 'GBP/JPY', 'AUD/USD', 'USD/CAD', 'USD/CHF', 'NZD/USD',
+    'XAU/USD', 'XAG/USD', 'NAS100', 'US30', 'SPX500', 'DE30',
+    'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'SPY', 'QQQ',
+];
 
 function fmtMoney(val: number): string {
     const sign = val < 0 ? '-' : '';
@@ -61,22 +65,32 @@ function fmtPx(val: number | null | undefined, symbol: string): string {
     if (val === null || val === undefined) return '—';
     const sym = symbol.toUpperCase();
     const digits =
-        sym.includes('JPY') || sym.includes('XAU') || sym.includes('XAG')
-            ? 3
-            : sym.includes('BTC') ||
-                sym.includes('ETH') ||
-                sym.includes('SOL') ||
-                sym.includes('SPY') ||
-                sym.includes('QQQ') ||
-                sym.includes('NAS') ||
-                sym.includes('US30') ||
-                sym.includes('SPX') ||
-                sym.includes('NDX') ||
-                sym.includes('DE30') ||
-                sym.includes('DE40') ||
-                sym.includes('UK100')
-              ? 2
-              : 5;
+        sym.includes('XRP') || sym.includes('ADA') || sym.includes('DOG')
+            ? 4
+            : sym.includes('JPY') || sym.includes('XAU') || sym.includes('XAG')
+              ? 3
+              : sym.includes('BTC') ||
+                  sym.includes('ETH') ||
+                  sym.includes('SOL') ||
+                  sym.includes('BNB') ||
+                  sym.includes('SPY') ||
+                  sym.includes('QQQ') ||
+                  sym.includes('AAPL') ||
+                  sym.includes('NVDA') ||
+                  sym.includes('TSLA') ||
+                  sym.includes('NAS') ||
+                  sym.includes('USTEC') ||
+                  sym.includes('US30') ||
+                  sym.includes('US500') ||
+                  sym.includes('SPX') ||
+                  sym.includes('NDX') ||
+                  sym.includes('DE30') ||
+                  sym.includes('DE40') ||
+                  sym.includes('UK100') ||
+                  sym.includes('OIL') ||
+                  sym.includes('WTI')
+                ? 2
+                : 5;
     return Number(val).toFixed(digits);
 }
 
@@ -151,7 +165,7 @@ export default function BacktestPage() {
     const [csvSymbol, setCsvSymbol] = useState<string>('NAS100');
     const [saveCsvToArchive, setSaveCsvToArchive] = useState<boolean>(true);
     const [syncSymbol, setSyncSymbol] = useState<string>('EUR/USD');
-    const [syncSource, setSyncSource] = useState<'AUTO' | 'BINANCE_VISION' | 'DUKASCOPY'>('AUTO');
+    const [syncSource, setSyncSource] = useState<'AUTO' | 'EXNESS' | 'BINANCE_VISION' | 'DUKASCOPY'>('AUTO');
     const [syncStartDate, setSyncStartDate] = useState<string>('');
     const [syncEndDate, setSyncEndDate] = useState<string>('');
     const [isSyncingArchive, setIsSyncingArchive] = useState<boolean>(false);
@@ -663,7 +677,7 @@ export default function BacktestPage() {
                 <div>
                     <h1 className="bt-title">FX Replay Backtesting</h1>
                     <p className="bt-subtitle">
-                        Isolated bar-by-bar simulator powered by a local DuckDB/Parquet archive (1m–1W), Twelve Data, Binance public klines, and uploaded OHLC CSVs.
+                        Type or pick any FX pair, metal, index, crypto, or ETF. First launch auto-syncs official Exness Bid ticks or Binance Vision into a local 1m–1W Parquet archive.
                     </p>
                 </div>
                 <div className="bt-header-actions">
@@ -704,8 +718,10 @@ export default function BacktestPage() {
                 <div className="bt-card" data-testid="backtest-setup-panel">
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
                         <h2 style={{ fontSize: '1.05rem', fontWeight: 800 }}>Start New Replay Session</h2>
-                        <span style={{ fontSize: '0.75rem', color: tdConfigured ? 'var(--success)' : 'var(--warning)', fontWeight: 700 }}>
-                            {tdConfigured ? 'Twelve Data API active · Binance free · CSV ready' : 'TWELVE_DATA_API_KEY missing · Binance & CSV active'}
+                        <span style={{ fontSize: '0.75rem', color: 'var(--success)', fontWeight: 700 }}>
+                            {tdConfigured
+                                ? 'Exness Bid ticks · Binance Vision · Twelve Data stocks · CSV/ZIP'
+                                : 'Exness Bid ticks · Binance Vision · CSV/ZIP ready'}
                         </span>
                     </div>
 
@@ -877,9 +893,10 @@ export default function BacktestPage() {
                                 <select
                                     id="bt-sync-source"
                                     value={syncSource}
-                                    onChange={(e) => setSyncSource(e.target.value as 'AUTO' | 'BINANCE_VISION' | 'DUKASCOPY')}
+                                    onChange={(e) => setSyncSource(e.target.value as 'AUTO' | 'EXNESS' | 'BINANCE_VISION' | 'DUKASCOPY')}
                                 >
-                                    <option value="AUTO">Auto</option>
+                                    <option value="AUTO">Auto (Exness FX / Binance Crypto)</option>
+                                    <option value="EXNESS">Exness (FX / Metals / Indices · Bid)</option>
                                     <option value="DUKASCOPY">Dukascopy (FX / Metals / Indices)</option>
                                     <option value="BINANCE_VISION">Binance Vision (Crypto)</option>
                                 </select>
@@ -929,7 +946,7 @@ export default function BacktestPage() {
                             <input
                                 aria-label="Upload OHLC CSV file"
                                 type="file"
-                                accept=".csv,.tsv,.txt"
+                                accept=".csv,.tsv,.txt,.zip"
                                 onChange={(e) => setCsvFile(e.target.files?.[0] || null)}
                                 className="bt-csv-file"
                             />
@@ -947,7 +964,7 @@ export default function BacktestPage() {
                         </div>
 
                         <button type="button" className="btn btn-primary" disabled={isBusy} onClick={() => void handleCreateSession()}>
-                            {isBusy ? 'Loading Candles...' : 'Launch Replay Session'}
+                            {isBusy ? 'Syncing & Launching...' : 'Launch Replay Session'}
                         </button>
                     </div>
                 </div>

@@ -482,9 +482,9 @@ export const backtestService = {
         symbol: string;
         start_date: string;
         end_date?: string;
-        source?: 'AUTO' | 'BINANCE_VISION' | 'DUKASCOPY';
+        source?: 'AUTO' | 'EXNESS' | 'BINANCE_VISION' | 'DUKASCOPY';
     }): Promise<{ archive: BacktestArchiveItem }> => {
-        const response = await api.post('backtest/archive/sync/', payload);
+        const response = await api.post('backtest/archive/sync/', payload, { timeout: 180000 });
         return response.data;
     },
     getDatasets: async (): Promise<BacktestDataset[]> => {
@@ -516,7 +516,7 @@ export const backtestService = {
         return response.data;
     },
     createSession: async (payload: Record<string, unknown>): Promise<BacktestState> => {
-        const response = await api.post('backtest/sessions/', payload);
+        const response = await api.post('backtest/sessions/', payload, { timeout: 180000 });
         return response.data;
     },
     deleteSession: async (id: number): Promise<void> => {

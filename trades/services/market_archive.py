@@ -9,6 +9,7 @@ import lzma
 import os
 from pathlib import Path
 import struct
+import tempfile
 from typing import Optional
 import zipfile
 
@@ -84,14 +85,54 @@ def display_symbol(symbol: str) -> str:
     return canon
 
 
+EXNESS_SYMBOL_MAP: dict[str, str] = {
+    'NAS100': 'USTEC',
+    'NDX': 'USTEC',
+    'SPX500': 'US500',
+    'SPX': 'US500',
+    'DJ30': 'US30',
+    'WS30': 'US30',
+    'GER40': 'DE30',
+    'DE40': 'DE30',
+    'WTI': 'USOIL',
+    'XTIUSD': 'USOIL',
+}
+
+HEAVY_TICK_TOKENS = ('XAU', 'XAG', 'USTEC', 'NAS', 'NDX', 'US30', 'DJ30', 'US500', 'SPX', 'DE30', 'DE40', 'GER40', 'UK100', 'BTC', 'ETH')
+
+
+def is_heavy_tick_symbol(symbol: str) -> bool:
+    raw = (symbol or '').upper().replace('/', '').replace('-', '').replace('_', '')
+    return any(tok in raw for tok in HEAVY_TICK_TOKENS)
+
+
+def is_likely_archive_symbol(symbol: str) -> bool:
+    """Return True for FX, metals, indices, commodities, and crypto (Exness / Binance Vision).
+
+    Short US equity/ETF tickers (e.g. SPY, QQQ, AAPL) return False so they go straight to Twelve Data.
+    """
+    raw = (symbol or '').upper().strip().replace(' ', '').replace('/', '').replace('-', '').replace('_', '')
+    if not raw or not raw.isalnum():
+        return False
+    if any(raw.endswith(q) and len(raw) > len(q) for q in CRYPTO_QUOTES):
+        return True
+    if raw in EXNESS_SYMBOL_MAP or raw in ('USTEC', 'US30', 'US500', 'DE30', 'UK100', 'USOIL', 'UKOIL', 'BTCUSD', 'ETHUSD'):
+        return True
+    if len(raw) == 6 and raw[:3] in KNOWN_FIAT_OR_METAL and raw[3:] in KNOWN_FIAT_OR_METAL:
+        return True
+    if len(raw) == 6 and raw.isalpha():
+        return True
+    return False
+
+
 def detect_archive_source(symbol: str, requested_source: str = 'AUTO') -> str:
     req = (requested_source or 'AUTO').upper().strip()
-    if req in ('BINANCE_VISION', 'BINANCE', 'DUKASCOPY', 'CSV_ARCHIVE'):
+    if req in ('BINANCE_VISION', 'BINANCE', 'EXNESS', 'DUKASCOPY', 'HISTDATA', 'CSV_ARCHIVE'):
         return 'BINANCE_VISION' if req == 'BINANCE' else req
     canon = canonical_symbol(symbol)
     if any(canon.endswith(q) and len(canon) > len(q) for q in CRYPTO_QUOTES):
         return 'BINANCE_VISION'
-    return 'DUKASCOPY'
+    return 'EXNESS'
 
 
 def get_symbol_dir(symbol: str) -> Path:
@@ -868,13 +909,137 @@ def import_csv_to_archive(symbol: str, content: str, base_tf: str = '1min', sour
     return write_candles_to_archive(symbol, rows, source=source, base_tf=base_tf)
 
 
+def _aggregate_exness_tick_zip_file_to_1m(zip_path: Path, start_ts: int, end_ts: int) -> list[dict]:
+    """Stream an Exness tick ZIP from disk into DuckDB and aggregate Bid ticks to 1m OHLCV."""
+    duckdb, _, _ = _import_duckdb_pyarrow()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        csv_path = Path(tmpdir) / 'ticks.csv'
+        with zipfile.ZipFile(zip_path) as zf:
+            csv_names = [n for n in zf.namelist() if n.lower().endswith('.csv')]
+            if not csv_names:
+                return []
+            with zf.open(csv_names[0]) as src, csv_path.open('wb') as dst:
+                while True:
+                    chunk = src.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    dst.write(chunk)
+
+        con = duckdb.connect()
+        try:
+            rows = con.execute(
+                f"""
+                WITH parsed AS (
+                    SELECT
+                        CAST(epoch(CAST("Timestamp" AS TIMESTAMPTZ)) * 1000 AS BIGINT) AS ts_ms,
+                        (CAST(floor(epoch(CAST("Timestamp" AS TIMESTAMPTZ))) AS BIGINT) // 60) * 60 AS minute_ts,
+                        CAST("Bid" AS DOUBLE) AS bid
+                    FROM read_csv_auto('{_sql_quote_path(csv_path)}', header=true)
+                    WHERE CAST("Bid" AS DOUBLE) > 0
+                )
+                SELECT
+                    minute_ts AS time,
+                    arg_min(bid, ts_ms) AS open,
+                    max(bid) AS high,
+                    min(bid) AS low,
+                    arg_max(bid, ts_ms) AS close,
+                    CAST(count(*) AS DOUBLE) AS volume
+                FROM parsed
+                WHERE minute_ts >= ? AND minute_ts <= ?
+                GROUP BY minute_ts
+                ORDER BY minute_ts
+                """,
+                [int(start_ts), int(end_ts)],
+            ).fetchall()
+        finally:
+            con.close()
+
+    return [
+        {
+            'time': int(t),
+            'open': float(o),
+            'high': float(h),
+            'low': float(lo),
+            'close': float(c),
+            'volume': float(v),
+        }
+        for t, o, h, lo, c, v in rows
+    ]
+
+
+def _aggregate_exness_tick_zip_to_1m(raw_bytes: bytes, start_ts: int, end_ts: int) -> list[dict]:
+    """Aggregate an official Exness monthly tick ZIP (`Timestamp,Bid,Ask`) into 1m Bid OHLCV via DuckDB."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        zpath = Path(tmpdir) / 'exness.zip'
+        zpath.write_bytes(raw_bytes)
+        return _aggregate_exness_tick_zip_file_to_1m(zpath, start_ts, end_ts)
+
+
+def sync_exness_ticks_1m(
+    symbol: str,
+    start_date: str | date | datetime,
+    end_date: Optional[str | date | datetime] = None,
+) -> dict:
+    """Download official Exness monthly Bid/Ask tick ZIPs (`ticks.ex2archive.com`) and roll into 1m..1W Parquet."""
+    canon = canonical_symbol(symbol)
+    ex_sym = EXNESS_SYMBOL_MAP.get(canon, canon)
+    start_dt = parse_date_to_utc(start_date, end_of_day=False)
+    end_dt = parse_date_to_utc(end_date, end_of_day=True) if end_date else datetime.now(tz=dt_timezone.utc)
+    if end_dt < start_dt:
+        raise MarketDataError('end_date must be after start_date.')
+
+    base_url = getattr(settings, 'EXNESS_TICKS_BASE_URL', 'https://ticks.ex2archive.com').rstrip('/')
+    start_ts = int(start_dt.timestamp())
+    end_ts = int(end_dt.timestamp())
+    collected: list[dict] = []
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        for y, m in _iter_months(start_dt, end_dt):
+            url = f'{base_url}/ticks/{ex_sym}/{y:04d}/{m:02d}/Exness_{ex_sym}_{y:04d}_{m:02d}.zip'
+            zpath = Path(tmpdir) / f'{ex_sym}_{y:04d}_{m:02d}.zip'
+            try:
+                with requests.get(url, stream=True, timeout=(15, 120)) as resp:
+                    if resp.status_code != 200:
+                        continue
+                    with zpath.open('wb') as dst:
+                        for chunk in resp.iter_content(chunk_size=1024 * 1024):
+                            if chunk:
+                                dst.write(chunk)
+            except requests.RequestException:
+                continue
+            if not zpath.exists() or zpath.stat().st_size < 4:
+                continue
+            with zpath.open('rb') as check:
+                if check.read(2) != b'PK':
+                    continue
+            month_rows = _aggregate_exness_tick_zip_file_to_1m(zpath, start_ts, end_ts)
+            if month_rows:
+                collected.extend(month_rows)
+            zpath.unlink(missing_ok=True)
+
+    if not collected:
+        raise MarketDataError(f'No Exness tick archives found for {ex_sym} in that date range.')
+    collected = filter_fx_market_hours(collected, canon, 'EXNESS')
+    if not collected:
+        raise MarketDataError(f'No market-session Exness bars found for {ex_sym} in that date range.')
+    return write_candles_to_archive(canon, collected, source='EXNESS', base_tf='1min')
+
+
 def sync_archive_history(
     symbol: str,
     start_date: str | date | datetime,
     end_date: Optional[str | date | datetime] = None,
     source: str = 'AUTO',
 ) -> dict:
-    resolved = detect_archive_source(symbol, source)
+    req = (source or 'AUTO').upper().strip()
+    resolved = detect_archive_source(symbol, req)
     if resolved == 'BINANCE_VISION':
         return sync_binance_vision_1m(symbol, start_date, end_date)
+    if resolved == 'EXNESS':
+        try:
+            return sync_exness_ticks_1m(symbol, start_date, end_date)
+        except MarketDataError:
+            if req != 'AUTO':
+                raise
+            return sync_dukascopy_1m(symbol, start_date, end_date)
     return sync_dukascopy_1m(symbol, start_date, end_date)

@@ -208,7 +208,17 @@ def _parse_iso_to_unix(value: str) -> Optional[int]:
         except ValueError:
             pass
 
-    for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M', '%Y-%m-%d', '%Y.%m.%d %H:%M:%S', '%Y.%m.%d %H:%M', '%d.%m.%Y %H:%M:%S'):
+    for fmt in (
+        '%Y-%m-%d %H:%M:%S',
+        '%Y-%m-%d %H:%M',
+        '%Y-%m-%d',
+        '%Y.%m.%d %H:%M:%S',
+        '%Y.%m.%d %H:%M',
+        '%d.%m.%Y %H:%M:%S.%f',
+        '%d.%m.%Y %H:%M:%S',
+        '%Y%m%d %H%M%S',
+        '%Y%m%d %H%M',
+    ):
         try:
             dt = datetime.strptime(txt, fmt).replace(tzinfo=dt_timezone.utc)
             return int(dt.timestamp())
@@ -217,6 +227,13 @@ def _parse_iso_to_unix(value: str) -> Optional[int]:
     return None
 
 
+def _parse_ny_to_unix(value: str) -> Optional[int]:
+    """Parse a naive America/New_York timestamp (handles EST/EDT DST automatically) into UTC epoch seconds."""
+    ts_as_utc = _parse_iso_to_unix(value)
+    if ts_as_utc is None:
+        return None
+    dt_naive = datetime.fromtimestamp(ts_as_utc, tz=dt_timezone.utc).replace(tzinfo=None)
+    return int(dt_naive.replace(tzinfo=NY_TZ).timestamp())
 def _to_dec(val, fallback: Decimal = Decimal('0')) -> Decimal:
     try:
         return Decimal(str(val).strip())
@@ -351,22 +368,39 @@ def search_symbols(query: str) -> list[dict]:
     """Search symbols via Twelve Data when configured, falling back to curated cross-asset list."""
     q = (query or '').strip()
     curated = [
-        {'symbol': 'EUR/USD', 'instrument_name': 'Euro / US Dollar', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'GBP/USD', 'instrument_name': 'British Pound / US Dollar', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'USD/JPY', 'instrument_name': 'US Dollar / Japanese Yen', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'GBP/JPY', 'instrument_name': 'British Pound / Japanese Yen', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'EUR/JPY', 'instrument_name': 'Euro / Japanese Yen', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'XAU/USD', 'instrument_name': 'Gold Spot / US Dollar', 'instrument_type': 'Precious Metal', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'XAG/USD', 'instrument_name': 'Silver Spot / US Dollar', 'instrument_type': 'Precious Metal', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'USD/CAD', 'instrument_name': 'US Dollar / Canadian Dollar', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'AUD/USD', 'instrument_name': 'Australian Dollar / US Dollar', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'NZD/USD', 'instrument_name': 'New Zealand Dollar / US Dollar', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'USD/CHF', 'instrument_name': 'US Dollar / Swiss Franc', 'instrument_type': 'Physical Currency', 'provider': 'TWELVE_DATA'},
+        {'symbol': 'EUR/USD', 'instrument_name': 'Euro / US Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'GBP/USD', 'instrument_name': 'British Pound / US Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'USD/JPY', 'instrument_name': 'US Dollar / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'GBP/JPY', 'instrument_name': 'British Pound / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'EUR/JPY', 'instrument_name': 'Euro / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'AUD/USD', 'instrument_name': 'Australian Dollar / US Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'NZD/USD', 'instrument_name': 'New Zealand Dollar / US Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'USD/CAD', 'instrument_name': 'US Dollar / Canadian Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'USD/CHF', 'instrument_name': 'US Dollar / Swiss Franc', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'EUR/GBP', 'instrument_name': 'Euro / British Pound', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'EUR/AUD', 'instrument_name': 'Euro / Australian Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'GBP/AUD', 'instrument_name': 'British Pound / Australian Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'AUD/JPY', 'instrument_name': 'Australian Dollar / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'CAD/JPY', 'instrument_name': 'Canadian Dollar / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'CHF/JPY', 'instrument_name': 'Swiss Franc / Japanese Yen', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'EUR/CAD', 'instrument_name': 'Euro / Canadian Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'GBP/CAD', 'instrument_name': 'British Pound / Canadian Dollar', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'EUR/CHF', 'instrument_name': 'Euro / Swiss Franc', 'instrument_type': 'Forex', 'provider': 'EXNESS'},
+        {'symbol': 'XAU/USD', 'instrument_name': 'Gold Spot / US Dollar', 'instrument_type': 'Metal', 'provider': 'EXNESS'},
+        {'symbol': 'XAG/USD', 'instrument_name': 'Silver Spot / US Dollar', 'instrument_type': 'Metal', 'provider': 'EXNESS'},
+        {'symbol': 'NAS100', 'instrument_name': 'Nasdaq 100 Index (Exness USTEC)', 'instrument_type': 'Index', 'provider': 'EXNESS'},
+        {'symbol': 'US30', 'instrument_name': 'Dow Jones 30 Index', 'instrument_type': 'Index', 'provider': 'EXNESS'},
+        {'symbol': 'SPX500', 'instrument_name': 'S&P 500 Index (Exness US500)', 'instrument_type': 'Index', 'provider': 'EXNESS'},
+        {'symbol': 'DE30', 'instrument_name': 'Germany DAX Index', 'instrument_type': 'Index', 'provider': 'EXNESS'},
+        {'symbol': 'BTCUSDT', 'instrument_name': 'Bitcoin / Tether (Binance Vision)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
+        {'symbol': 'ETHUSDT', 'instrument_name': 'Ethereum / Tether (Binance Vision)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
+        {'symbol': 'SOLUSDT', 'instrument_name': 'Solana / Tether (Binance Vision)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
+        {'symbol': 'XRPUSDT', 'instrument_name': 'Ripple / Tether (Binance Vision)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
+        {'symbol': 'BNBUSDT', 'instrument_name': 'BNB / Tether (Binance Vision)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
         {'symbol': 'SPY', 'instrument_name': 'SPDR S&P 500 ETF Trust', 'instrument_type': 'ETF', 'provider': 'TWELVE_DATA'},
         {'symbol': 'QQQ', 'instrument_name': 'Invesco QQQ Trust (Nasdaq-100)', 'instrument_type': 'ETF', 'provider': 'TWELVE_DATA'},
-        {'symbol': 'BTCUSDT', 'instrument_name': 'Bitcoin / Tether (Binance)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
-        {'symbol': 'ETHUSDT', 'instrument_name': 'Ethereum / Tether (Binance)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
-        {'symbol': 'SOLUSDT', 'instrument_name': 'Solana / Tether (Binance)', 'instrument_type': 'Crypto', 'provider': 'BINANCE'},
+        {'symbol': 'AAPL', 'instrument_name': 'Apple Inc.', 'instrument_type': 'Stock', 'provider': 'TWELVE_DATA'},
+        {'symbol': 'NVDA', 'instrument_name': 'NVIDIA Corporation', 'instrument_type': 'Stock', 'provider': 'TWELVE_DATA'},
     ]
     if not q:
         return curated
@@ -402,12 +436,12 @@ def search_symbols(query: str) -> list[dict]:
 
 
 def parse_ohlc_csv(content: str) -> list[dict]:
-    """Parse TradingView, generic CSV, or MT5 History Center OHLC text."""
+    """Parse TradingView, generic CSV, Dukascopy CSV, HistData Generic ASCII, or MT4/MT5 OHLC text."""
     raw = (content or '').strip().lstrip('\ufeff')
     if not raw:
         raise MarketDataError('CSV content is empty.')
 
-    first_line = raw.splitlines()[0]
+    first_line = raw.splitlines()[0].strip()
     if '\t' in first_line:
         delim = '\t'
     elif first_line.count(';') > first_line.count(','):
@@ -415,34 +449,76 @@ def parse_ohlc_csv(content: str) -> list[dict]:
     else:
         delim = ','
 
-    reader = csv.DictReader(io.StringIO(raw), delimiter=delim)
+    first_cells = [c.strip() for c in first_line.split(delim)]
+    has_header = any(re.search(r'[a-zA-Z]', cell) for cell in first_cells)
     candles_by_time: dict[int, dict] = {}
-    for row in reader:
-        norm = {str(k).strip().lower().strip('<>'): (v or '').strip() for k, v in row.items() if k is not None}
-        if 'date' in norm and 'time' in norm and norm['date'] and norm['time']:
-            ts = _parse_iso_to_unix(f"{norm['date']} {norm['time']}")
-        else:
-            raw_ts = norm.get('time') or norm.get('datetime') or norm.get('timestamp') or norm.get('date') or ''
-            ts = _parse_iso_to_unix(raw_ts)
-        if ts is None:
-            continue
 
-        o = _to_dec(norm.get('open'))
-        h = _to_dec(norm.get('high'))
-        low = _to_dec(norm.get('low'))
-        c = _to_dec(norm.get('close'))
-        vol = _to_dec(norm.get('tickvol') or norm.get('volume') or norm.get('vol') or '0')
-        if o <= 0 or h <= 0 or low <= 0 or c <= 0:
-            continue
+    if not has_header:
+        # Headerless HistData Generic ASCII (`YYYYMMDD HHMMSS;O;H;L;C;V`) or MT4/MT5 (`YYYY.MM.DD,HH:MM,O,H,L,C,V`).
+        # HistData FX files follow America/New_York 17:00 session open/close year-round (EST in winter, EDT in summer).
+        reader = csv.reader(io.StringIO(raw), delimiter=delim)
+        for cells in reader:
+            row = [c.strip() for c in cells]
+            if len(row) >= 7 and re.fullmatch(r'\d{4}[.\-/]\d{2}[.\-/]\d{2}', row[0]):
+                raw_ts = f'{row[0]} {row[1]}'
+                o, h, low, c = _to_dec(row[2]), _to_dec(row[3]), _to_dec(row[4]), _to_dec(row[5])
+                vol = _to_dec(row[6] or '0')
+                ts = _parse_ny_to_unix(raw_ts)
+            elif len(row) >= 5 and re.fullmatch(r'\d{8}\s+\d{4,6}', row[0]):
+                o, h, low, c = _to_dec(row[1]), _to_dec(row[2]), _to_dec(row[3]), _to_dec(row[4])
+                vol = _to_dec(row[5] if len(row) >= 6 else '0')
+                ts = _parse_ny_to_unix(row[0])
+            elif len(row) >= 5:
+                o, h, low, c = _to_dec(row[1]), _to_dec(row[2]), _to_dec(row[3]), _to_dec(row[4])
+                vol = _to_dec(row[5] if len(row) >= 6 else '0')
+                ts = _parse_iso_to_unix(row[0])
+            else:
+                continue
+            if ts is None or o <= 0 or h <= 0 or low <= 0 or c <= 0:
+                continue
+            candles_by_time[ts] = {
+                'time': ts,
+                'open': o,
+                'high': max(h, o, c, low),
+                'low': min(low, o, c, h),
+                'close': c,
+                'volume': max(vol, Decimal('0')),
+            }
+    else:
+        reader = csv.DictReader(io.StringIO(raw), delimiter=delim)
+        for row in reader:
+            norm = {str(k).strip().lower().strip('<>'): (v or '').strip() for k, v in row.items() if k is not None}
+            if 'date' in norm and 'time' in norm and norm['date'] and norm['time']:
+                ts = _parse_iso_to_unix(f"{norm['date']} {norm['time']}")
+            else:
+                raw_ts = (
+                    norm.get('time')
+                    or norm.get('gmt time')
+                    or norm.get('datetime')
+                    or norm.get('timestamp')
+                    or norm.get('date')
+                    or ''
+                )
+                ts = _parse_iso_to_unix(raw_ts)
+            if ts is None:
+                continue
 
-        candles_by_time[ts] = {
-            'time': ts,
-            'open': o,
-            'high': max(h, o, c, low),
-            'low': min(low, o, c, h),
-            'close': c,
-            'volume': max(vol, Decimal('0')),
-        }
+            o = _to_dec(norm.get('open'))
+            h = _to_dec(norm.get('high'))
+            low = _to_dec(norm.get('low'))
+            c = _to_dec(norm.get('close'))
+            vol = _to_dec(norm.get('tickvol') or norm.get('volume') or norm.get('vol') or '0')
+            if o <= 0 or h <= 0 or low <= 0 or c <= 0:
+                continue
+
+            candles_by_time[ts] = {
+                'time': ts,
+                'open': o,
+                'high': max(h, o, c, low),
+                'low': min(low, o, c, h),
+                'close': c,
+                'volume': max(vol, Decimal('0')),
+            }
 
     candles = sorted(candles_by_time.values(), key=lambda x: x['time'])
     if not candles:

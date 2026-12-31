@@ -48,6 +48,9 @@ interface BacktestChartProps {
 
 function getPriceFormat(symbol?: string): { type: 'price'; precision: number; minMove: number } {
     const sym = (symbol || '').toUpperCase();
+    if (sym.includes('XRP') || sym.includes('ADA') || sym.includes('DOG')) {
+        return { type: 'price', precision: 4, minMove: 0.0001 };
+    }
     if (sym.includes('JPY') || sym.includes('XAU') || sym.includes('XAG')) {
         return { type: 'price', precision: 3, minMove: 0.001 };
     }
@@ -55,12 +58,23 @@ function getPriceFormat(symbol?: string): { type: 'price'; precision: number; mi
         sym.includes('BTC') ||
         sym.includes('ETH') ||
         sym.includes('SOL') ||
+        sym.includes('BNB') ||
         sym.includes('SPY') ||
         sym.includes('QQQ') ||
+        sym.includes('AAPL') ||
+        sym.includes('NVDA') ||
+        sym.includes('TSLA') ||
         sym.includes('NAS') ||
+        sym.includes('USTEC') ||
         sym.includes('US30') ||
+        sym.includes('US500') ||
         sym.includes('SPX') ||
-        sym.includes('NDX')
+        sym.includes('NDX') ||
+        sym.includes('DE30') ||
+        sym.includes('DE40') ||
+        sym.includes('UK100') ||
+        sym.includes('OIL') ||
+        sym.includes('WTI')
     ) {
         return { type: 'price', precision: 2, minMove: 0.01 };
     }

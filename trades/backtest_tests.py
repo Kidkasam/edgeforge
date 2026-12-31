@@ -16,8 +16,10 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from .models import BacktestDataset, BacktestOrder, BacktestSession, BacktestTrade, Trade
 from .services.market_archive import (
     ARCHIVE_TIMEFRAMES,
+    _aggregate_exness_tick_zip_to_1m,
     _decode_dukascopy_bi5,
     _parse_binance_zip_bytes,
+    is_likely_archive_symbol,
     query_archive_candles,
     sync_dukascopy_1m,
     write_candles_to_archive,
@@ -453,6 +455,27 @@ class BacktestReplayTests(APITestCase):
             with self.assertRaisesMessage(MarketDataError, '429'):
                 sync_dukascopy_1m('EUR/USD', '2025-11-18', '2025-11-18')
 
+        # Exness monthly tick ZIP aggregates millisecond Bid ticks straight to 1m OHLCV
+        ex_csv = (
+            '"Exness","Symbol","Timestamp","Bid","Ask"\n'
+            '"exness","EURUSD","2026-12-01 00:00:00.078Z",1.08826,1.08832\n'
+            '"exness","EURUSD","2026-12-01 00:00:25.500Z",1.08850,1.08856\n'
+            '"exness","EURUSD","2026-12-01 00:00:55.100Z",1.08820,1.08826\n'
+            '"exness","EURUSD","2026-12-01 00:01:02.000Z",1.08840,1.08846\n'
+        )
+        ex_buf = io.BytesIO()
+        with zipfile.ZipFile(ex_buf, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr('Exness_EURUSD_2026_12.csv', ex_csv)
+        ex_ts = int(datetime(2026, 12, 1, 0, 0, tzinfo=dt_tz.utc).timestamp())
+        ex_bars = _aggregate_exness_tick_zip_to_1m(ex_buf.getvalue(), ex_ts - 60, ex_ts + 120)
+        self.assertEqual(len(ex_bars), 2)
+        self.assertEqual(ex_bars[0]['time'], ex_ts)
+        self.assertAlmostEqual(ex_bars[0]['open'], 1.08826, places=5)
+        self.assertAlmostEqual(ex_bars[0]['high'], 1.08850, places=5)
+        self.assertAlmostEqual(ex_bars[0]['low'], 1.08820, places=5)
+        self.assertAlmostEqual(ex_bars[0]['close'], 1.08820, places=5)
+        self.assertEqual(ex_bars[0]['volume'], 3.0)
+
     def test_archive_duckdb_rollups_forming_candle_1m_fill_jump_and_load_more(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             with override_settings(MARKET_ARCHIVE_DIR=tmpdir):
@@ -650,3 +673,114 @@ class BacktestReplayTests(APITestCase):
         daily_fx = aggregate_candles([raw[3], raw[4]], '1day', symbol='EUR/USD')
         self.assertEqual(len(daily_fx), 1)
         self.assertEqual(daily_fx[0]['time'], sun_open)
+
+    def test_parse_histdata_ascii_mt4_and_dukascopy_csv_plus_zip_upload(self):
+        # HistData Generic ASCII (headerless, semicolon, America/New_York DST -> UTC)
+        hist_ascii = (
+            '20251201 000000;1.057200;1.057350;1.057100;1.057250;0\n'  # winter EST -> 05:00 UTC
+            '20250701 000000;1.177200;1.177350;1.177100;1.177250;0\n'  # summer EDT -> 04:00 UTC
+        )
+        parsed_h = parse_ohlc_csv(hist_ascii)
+        self.assertEqual(len(parsed_h), 2)
+        self.assertEqual(parsed_h[0]['time'], int(datetime(2025, 7, 1, 4, 0, tzinfo=dt_tz.utc).timestamp()))
+        self.assertEqual(parsed_h[1]['time'], int(datetime(2025, 12, 1, 5, 0, tzinfo=dt_tz.utc).timestamp()))
+
+        # HistData MT4/MT5 (headerless, comma, EST UTC-5 -> +5h UTC)
+        hist_mt4 = '2025.12.01,00:00,1.057200,1.057350,1.057100,1.057250,0\n'
+        parsed_mt4 = parse_ohlc_csv(hist_mt4)
+        self.assertEqual(parsed_mt4[0]['time'], int(datetime(2025, 12, 1, 5, 0, tzinfo=dt_tz.utc).timestamp()))
+
+        # Dukascopy web export (`Gmt time` header + DD.MM.YYYY HH:MM:SS.mmm)
+        dk_csv = (
+            'Gmt time,Open,High,Low,Close,Volume\n'
+            '01.12.2025 05:00:00.000,1.05720,1.05735,1.05710,1.05725,12.5\n'
+        )
+        parsed_dk = parse_ohlc_csv(dk_csv)
+        self.assertEqual(parsed_dk[0]['time'], int(datetime(2025, 12, 1, 5, 0, tzinfo=dt_tz.utc).timestamp()))
+        self.assertEqual(parsed_dk[0]['volume'], Decimal('12.5'))
+
+        # Direct ZIP upload via API
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr('DAT_ASCII_EURUSD_M1_202512.csv', hist_ascii)
+            zf.writestr('DAT_ASCII_EURUSD_M1_202512.txt', 'readme info')
+        up_file = SimpleUploadedFile('HISTDATA_COM_ASCII_EURUSD_M1202512.zip', buf.getvalue(), content_type='application/zip')
+        resp = self.client.post(
+            '/api/v1/backtest/datasets/upload-csv/',
+            {'symbol': 'EUR/USD', 'timeframe': '1min', 'file': up_file},
+            format='multipart',
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(resp.data['candles_count'], 2)
+
+    def test_any_pair_auto_syncs_to_archive_and_stocks_route_to_twelve_data(self):
+        self.assertTrue(is_likely_archive_symbol('GBP/USD'))
+        self.assertTrue(is_likely_archive_symbol('XAU/USD'))
+        self.assertTrue(is_likely_archive_symbol('NAS100'))
+        self.assertTrue(is_likely_archive_symbol('US30'))
+        self.assertTrue(is_likely_archive_symbol('ETHUSDT'))
+        self.assertFalse(is_likely_archive_symbol('SPY'))
+        self.assertFalse(is_likely_archive_symbol('AAPL'))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with override_settings(MARKET_ARCHIVE_DIR=tmpdir):
+                start_dt = datetime(2026, 12, 20, 22, 0, tzinfo=dt_tz.utc)
+                sample_1m = [
+                    {
+                        'time': int((start_dt + timedelta(minutes=i)).timestamp()),
+                        'open': 1.27000,
+                        'high': 1.27050,
+                        'low': 1.26980,
+                        'close': 1.27020,
+                        'volume': 15.0,
+                    }
+                    for i in range(120)
+                ]
+
+                def _fake_sync(symbol, start_date, end_date=None, source='AUTO'):
+                    return write_candles_to_archive(symbol, sample_1m, source='EXNESS', base_tf='1min')
+
+                with patch('trades.api.backtest.sync_archive_history', side_effect=_fake_sync) as mock_sync:
+                    r1 = self.client.post(
+                        '/api/v1/backtest/sessions/',
+                        {'symbol': 'GBP/USD', 'timeframe': '1h'},
+                        format='json',
+                    )
+                    self.assertEqual(r1.status_code, status.HTTP_201_CREATED)
+                    self.assertEqual(r1.data['session']['dataset_provider'], 'ARCHIVE')
+                    self.assertEqual(r1.data['session']['symbol'], 'GBP/USD')
+                    self.assertEqual(r1.data['display_timeframe'], '1h')
+                    self.assertEqual(mock_sync.call_count, 1)
+
+                    # Second session on same pair launches straight from local Parquet archive (0 network calls!)
+                    r2 = self.client.post(
+                        '/api/v1/backtest/sessions/',
+                        {'symbol': 'GBPUSD', 'timeframe': '15min'},
+                        format='json',
+                    )
+                    self.assertEqual(r2.status_code, status.HTTP_201_CREATED)
+                    self.assertEqual(r2.data['session']['dataset_provider'], 'ARCHIVE')
+                    self.assertEqual(mock_sync.call_count, 1)
+
+                # US equity ticker SPY bypasses Exness/Binance Vision archive and calls Twelve Data directly
+                with patch('trades.api.backtest.fetch_or_get_dataset') as mock_td:
+                    spy_ds = BacktestDataset.objects.create(
+                        user=self.user_a,
+                        provider='TWELVE_DATA',
+                        symbol='SPY',
+                        timeframe='15min',
+                        start_time=int(start_dt.timestamp()),
+                        end_time=int(start_dt.timestamp()),
+                        candles_count=1,
+                    )
+                    mock_td.return_value = (spy_ds, False)
+                    with patch('trades.api.backtest.sync_archive_history') as mock_arc:
+                        r_spy = self.client.post(
+                            '/api/v1/backtest/sessions/',
+                            {'symbol': 'SPY', 'timeframe': '15min'},
+                            format='json',
+                        )
+                        self.assertEqual(r_spy.status_code, status.HTTP_201_CREATED)
+                        self.assertEqual(mock_arc.call_count, 0)
+                        self.assertEqual(mock_td.call_count, 1)

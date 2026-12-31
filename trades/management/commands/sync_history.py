@@ -14,7 +14,7 @@ class Command(BaseCommand):
         parser.add_argument('symbol', help='Pair or symbol (e.g. EURUSD, XAUUSD, BTCUSDT, NAS100)')
         parser.add_argument('--from', dest='start_date', help='Start date YYYY-MM-DD (required unless --csv is used)')
         parser.add_argument('--to', dest='end_date', default=None, help='End date YYYY-MM-DD (defaults to now UTC)')
-        parser.add_argument('--source', default='AUTO', choices=['AUTO', 'BINANCE_VISION', 'DUKASCOPY'])
+        parser.add_argument('--source', default='AUTO', choices=['AUTO', 'EXNESS', 'BINANCE_VISION', 'DUKASCOPY'])
         parser.add_argument('--csv', dest='csv_path', default=None, help='Optional local CSV or ZIP file (HistData/MT5/TV)')
         parser.add_argument('--timeframe', default='1min', help='Native timeframe of --csv file (default: 1min)')
 
