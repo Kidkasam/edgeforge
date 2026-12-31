@@ -784,3 +784,27 @@ class BacktestReplayTests(APITestCase):
                         self.assertEqual(r_spy.status_code, status.HTTP_201_CREATED)
                         self.assertEqual(mock_arc.call_count, 0)
                         self.assertEqual(mock_td.call_count, 1)
+
+    def test_symbol_catalog_covers_all_asset_classes_and_live_binance(self):
+        from django.core.cache import cache
+        cache.delete('edgeforge:binance_spot_usdt_pairs:v1')
+        fake_binance = MagicMock(status_code=200)
+        fake_binance.json.return_value = {
+            'symbols': [
+                {'symbol': 'PEPEUSDT', 'status': 'TRADING', 'quoteAsset': 'USDT'},
+                {'symbol': 'AAVEUSDT', 'status': 'TRADING', 'quoteAsset': 'USDT'},
+                {'symbol': 'DEADUSDT', 'status': 'BREAK', 'quoteAsset': 'USDT'},
+            ]
+        }
+        with patch('trades.services.market_data.requests.get', return_value=fake_binance):
+            resp = self.client.get('/api/v1/backtest/symbols/?q=&live=1')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        syms = {r['symbol'] for r in resp.data['results']}
+        # Verified Exness FX majors/crosses/exotics, metals, indices, energy, crypto + live Binance USDT + stocks
+        for expected in ('EUR/USD', 'GBP/NZD', 'AUD/CAD', 'USD/MXN', 'EUR/TRY', 'XAU/USD', 'XPT/USD', 'NAS100', 'JP225', 'USOIL', 'XNGUSD', 'BTC/USD', 'PEPEUSDT', 'AAVEUSDT', 'SPY'):
+            self.assertIn(expected, syms)
+        self.assertNotIn('DEADUSDT', syms)
+        # Category filtering works
+        metals_resp = self.client.get('/api/v1/backtest/symbols/?category=metals&live=0')
+        self.assertEqual(len(metals_resp.data['results']), 8)
+        cache.delete('edgeforge:binance_spot_usdt_pairs:v1')

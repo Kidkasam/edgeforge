@@ -43,6 +43,7 @@ from ..services.market_archive import (
 )
 from ..services.market_data import (
     MarketDataError,
+    SYMBOL_CATEGORIES,
     fetch_or_get_dataset,
     get_mtf_candles_for_session,
     normalize_timeframe,
@@ -255,13 +256,22 @@ class BacktestSymbolSearchView(APIView):
     authentication_classes = API_AUTH_CLASSES
 
     @extend_schema(
-        parameters=[OpenApiParameter(name='q', type=OpenApiTypes.STR, required=False)],
+        parameters=[
+            OpenApiParameter(name='q', type=OpenApiTypes.STR, required=False),
+            OpenApiParameter(name='category', type=OpenApiTypes.STR, required=False),
+            OpenApiParameter(name='live', type=OpenApiTypes.BOOL, required=False),
+        ],
         responses={200: OpenApiTypes.OBJECT},
     )
     def get(self, request):
         q = request.query_params.get('q', '')
+        category = request.query_params.get('category', 'all')
+        fetch_live = str(request.query_params.get('live', '1')).lower() not in ('0', 'false', 'no')
+        results = search_symbols(q, category=category, fetch_live=fetch_live)
         return Response({
-            'results': search_symbols(q),
+            'results': results,
+            'total_count': len(results),
+            'categories': list(SYMBOL_CATEGORIES),
             'twelve_data_configured': bool(getattr(settings, 'TWELVE_DATA_API_KEY', '').strip()),
         })
 

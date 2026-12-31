@@ -48,10 +48,13 @@ interface BacktestChartProps {
 
 function getPriceFormat(symbol?: string): { type: 'price'; precision: number; minMove: number } {
     const sym = (symbol || '').toUpperCase();
-    if (sym.includes('XRP') || sym.includes('ADA') || sym.includes('DOG')) {
+    if (sym.includes('PEPE') || sym.includes('SHIB') || sym.includes('BONK') || sym.includes('FLOKI')) {
+        return { type: 'price', precision: 8, minMove: 0.00000001 };
+    }
+    if (sym.includes('XRP') || sym.includes('ADA') || sym.includes('DOG') || sym.includes('DOT') || sym.includes('SUI')) {
         return { type: 'price', precision: 4, minMove: 0.0001 };
     }
-    if (sym.includes('JPY') || sym.includes('XAU') || sym.includes('XAG')) {
+    if (sym.includes('JPY') || sym.includes('XAU') || sym.includes('XAG') || sym.includes('DXY') || sym.includes('XNG')) {
         return { type: 'price', precision: 3, minMove: 0.001 };
     }
     if (
@@ -59,20 +62,38 @@ function getPriceFormat(symbol?: string): { type: 'price'; precision: number; mi
         sym.includes('ETH') ||
         sym.includes('SOL') ||
         sym.includes('BNB') ||
+        sym.includes('LTC') ||
+        sym.includes('BCH') ||
+        sym.includes('XPT') ||
+        sym.includes('XPD') ||
         sym.includes('SPY') ||
         sym.includes('QQQ') ||
+        sym.includes('DIA') ||
+        sym.includes('IWM') ||
         sym.includes('AAPL') ||
+        sym.includes('MSFT') ||
         sym.includes('NVDA') ||
         sym.includes('TSLA') ||
+        sym.includes('AMZN') ||
+        sym.includes('GOOGL') ||
+        sym.includes('META') ||
         sym.includes('NAS') ||
         sym.includes('USTEC') ||
+        sym.includes('US100') ||
         sym.includes('US30') ||
+        sym.includes('DJ30') ||
         sym.includes('US500') ||
         sym.includes('SPX') ||
         sym.includes('NDX') ||
         sym.includes('DE30') ||
         sym.includes('DE40') ||
+        sym.includes('GER') ||
         sym.includes('UK100') ||
+        sym.includes('FR40') ||
+        sym.includes('JP225') ||
+        sym.includes('HK50') ||
+        sym.includes('AUS200') ||
+        sym.includes('STOXX') ||
         sym.includes('OIL') ||
         sym.includes('WTI')
     ) {

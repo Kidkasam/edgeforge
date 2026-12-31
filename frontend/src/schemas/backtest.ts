@@ -7,10 +7,16 @@ export interface BacktestCandlePoint {
     volume: number;
 }
 
+export interface BacktestSymbolCategory {
+    key: string;
+    label: string;
+}
+
 export interface BacktestSymbolResult {
     symbol: string;
     instrument_name: string;
     instrument_type: string;
+    category?: string;
     exchange?: string;
     provider: 'TWELVE_DATA' | 'BINANCE' | 'CSV' | 'EXNESS' | 'ARCHIVE';
 }
