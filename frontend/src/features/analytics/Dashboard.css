@@ -601,6 +601,14 @@
     margin-bottom: 0.5rem;
 }
 
+.dash-error-ref {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    word-break: break-all;
+    margin-bottom: 0.35rem;
+}
+
 .dash-error-btn {
     width: 100%;
     justify-content: center;

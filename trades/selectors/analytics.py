@@ -3,18 +3,24 @@ from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
+import logging
 from typing import Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.core.cache import cache
+from django.db import NotSupportedError, OperationalError, ProgrammingError
 from django.db.models import Avg, Case, Count, DecimalField, F, Max, Min, Q, Sum, When, Window
 from django.db.models.functions import Coalesce, TruncMonth
 
 from ..cache import get_user_analytics_cache_version
+from ..middleware import get_current_request_id
 from ..models import EconomicEvent, MistakeTag, ShareLink, Strategy, Trade, TradingAccount, UserProfile
 from ..services.habit_audit import run_habit_audit
 from ..services.pnl import get_instrument_spec
 from ..services.risk_engine import AccountRuleConfig, evaluate_account_risk, resolve_trading_day
+
+logger = logging.getLogger(__name__)
+BOOTSTRAP_CACHE_SCHEMA_VER = 2
 
 
 def _round2(val) -> float:
@@ -229,6 +235,34 @@ def _timeframe_cutoff(timeframe: str, user_tz: str = 'America/New_York') -> Opti
     return None
 
 
+def _compute_per_trade_running_equity_python(trades_qs) -> list[dict]:
+    """Ordered Python Decimal fallback when SQL window functions are unavailable on the DB engine."""
+    ordered_rows = trades_qs.order_by('trade_date', 'executed_at', 'id').values(
+        'id', 'trade_date', 'market_pair', 'buy_sell',
+        'trading_session', 'outcome', 'profit_loss',
+    )
+    running = Decimal('0.00')
+    per_trade = []
+    for idx, t in enumerate(ordered_rows, start=1):
+        pnl_dec = Decimal(str(t['profit_loss'] or 0))
+        running += pnl_dec
+        pnl = _round2(pnl_dec)
+        equity = _round2(running)
+        date_str = t['trade_date'].strftime('%b %d') if t['trade_date'] else f'T#{idx}'
+        per_trade.append({
+            'index': idx,
+            'label': f'Trade #{idx} ({date_str})',
+            'date': date_str,
+            'pair': t['market_pair'],
+            'buy_sell': t['buy_sell'],
+            'session': t['trading_session'],
+            'outcome': t['outcome'] or ('WIN' if pnl > 0 else 'LOSS' if pnl < 0 else 'BE'),
+            'pnl': pnl,
+            'equity': equity,
+        })
+    return per_trade
+
+
 def get_equity_curve(
     user,
     account_type: Optional[str] = None,
@@ -236,7 +270,7 @@ def get_equity_curve(
     account_id: Optional[int] = None,
     timeframe: str = 'ALL',
 ) -> dict:
-    """Compute monthly and per-trade cumulative equity series using SQL window functions."""
+    """Compute monthly and per-trade cumulative equity series using SQL window functions with safe fallback."""
     profile = UserProfile.objects.filter(user=user).only('timezone').first()
     user_tz = profile.timezone if profile else 'America/New_York'
     trades = _filtered_trades(user, account_type=account_type, account_name=account_name, account_id=account_id)
@@ -267,39 +301,48 @@ def get_equity_curve(
             'equity': _round2(cum_monthly),
         })
 
-    per_trade_qs = (
-        trades.order_by('trade_date', 'executed_at', 'id')
-        .annotate(
-            running_equity=Coalesce(
-                Window(
-                    expression=Sum('profit_loss'),
-                    order_by=[F('trade_date').asc(), F('executed_at').asc(), F('id').asc()],
-                ),
-                Decimal('0.00'),
-                output_field=DecimalField(max_digits=16, decimal_places=2),
+    try:
+        per_trade_qs = list(
+            trades.order_by('trade_date', 'executed_at', 'id')
+            .annotate(
+                running_equity=Coalesce(
+                    Window(
+                        expression=Sum('profit_loss'),
+                        order_by=[F('trade_date').asc(), F('executed_at').asc(), F('id').asc()],
+                    ),
+                    Decimal('0.00'),
+                    output_field=DecimalField(max_digits=16, decimal_places=2),
+                )
+            )
+            .values(
+                'id', 'trade_date', 'market_pair', 'buy_sell',
+                'trading_session', 'outcome', 'profit_loss', 'running_equity',
             )
         )
-        .values(
-            'id', 'trade_date', 'market_pair', 'buy_sell',
-            'trading_session', 'outcome', 'profit_loss', 'running_equity',
+        per_trade = []
+        for idx, t in enumerate(per_trade_qs, start=1):
+            pnl = _round2(t['profit_loss'])
+            equity = _round2(t['running_equity'])
+            date_str = t['trade_date'].strftime('%b %d') if t['trade_date'] else f'T#{idx}'
+            per_trade.append({
+                'index': idx,
+                'label': f'Trade #{idx} ({date_str})',
+                'date': date_str,
+                'pair': t['market_pair'],
+                'buy_sell': t['buy_sell'],
+                'session': t['trading_session'],
+                'outcome': t['outcome'] or ('WIN' if pnl > 0 else 'LOSS' if pnl < 0 else 'BE'),
+                'pnl': pnl,
+                'equity': equity,
+            })
+    except (OperationalError, ProgrammingError, NotSupportedError) as exc:
+        logger.warning(
+            'equity_curve_window_fallback request_id=%s error_type=%s db_code=%s',
+            get_current_request_id(),
+            type(exc).__name__,
+            exc.args[0] if exc.args and isinstance(exc.args[0], int) else None,
         )
-    )
-    per_trade = []
-    for idx, t in enumerate(per_trade_qs, start=1):
-        pnl = _round2(t['profit_loss'])
-        equity = _round2(t['running_equity'])
-        date_str = t['trade_date'].strftime('%b %d') if t['trade_date'] else f'T#{idx}'
-        per_trade.append({
-            'index': idx,
-            'label': f'Trade #{idx} ({date_str})',
-            'date': date_str,
-            'pair': t['market_pair'],
-            'buy_sell': t['buy_sell'],
-            'session': t['trading_session'],
-            'outcome': t['outcome'] or ('WIN' if pnl > 0 else 'LOSS' if pnl < 0 else 'BE'),
-            'pnl': pnl,
-            'equity': equity,
-        })
+        per_trade = _compute_per_trade_running_equity_python(trades)
 
     return {
         'timeframe': (timeframe or 'ALL').upper(),
@@ -726,39 +769,69 @@ def get_dashboard_bootstrap(
     filter_sig = hashlib.sha256(
         f"{account_id or 0}:{account_type or 'ALL'}:{account_name or 'ALL'}:{tf}".encode('utf-8')
     ).hexdigest()[:16]
-    cache_key = f"edgeforge:bootstrap:v{ver}:u{user.id}:{filter_sig}"
+    cache_key = f"edgeforge:bootstrap:s{BOOTSTRAP_CACHE_SCHEMA_VER}:v{ver}:u{user.id}:{filter_sig}"
     cached = cache.get(cache_key)
     if cached is not None:
         return cached
 
     from ..api.serializers import TradeSerializer
 
-    recent_qs = (
-        _filtered_trades(user, account_type=account_type, account_name=account_name, account_id=account_id)
-        .prefetch_related('strategies')
-        .order_by('-trade_date', '-executed_at', '-id')[:5]
-    )
+    stages = [
+        (
+            'overview',
+            lambda: get_overview_stats(
+                user, account_type=account_type, account_name=account_name, account_id=account_id
+            ),
+        ),
+        (
+            'statistics',
+            lambda: get_statistics(
+                user, account_type=account_type, account_name=account_name, account_id=account_id
+            ),
+        ),
+        (
+            'equity_curve',
+            lambda: get_equity_curve(
+                user,
+                account_type=account_type,
+                account_name=account_name,
+                account_id=account_id,
+                timeframe=tf,
+            ),
+        ),
+        ('accounts_summary', lambda: get_accounts_summary(user)),
+        (
+            'risk_status',
+            lambda: get_prop_risk_status(
+                user, account_type=account_type, account_name=account_name, account_id=account_id
+            ),
+        ),
+        (
+            'recent_trades',
+            lambda: TradeSerializer(
+                _filtered_trades(user, account_type=account_type, account_name=account_name, account_id=account_id)
+                .prefetch_related('strategies')
+                .order_by('-trade_date', '-executed_at', '-id')[:5],
+                many=True,
+            ).data,
+        ),
+    ]
 
-    payload = {
-        'overview': get_overview_stats(
-            user, account_type=account_type, account_name=account_name, account_id=account_id
-        ),
-        'statistics': get_statistics(
-            user, account_type=account_type, account_name=account_name, account_id=account_id
-        ),
-        'equity_curve': get_equity_curve(
-            user,
-            account_type=account_type,
-            account_name=account_name,
-            account_id=account_id,
-            timeframe=tf,
-        ),
-        'accounts_summary': get_accounts_summary(user),
-        'risk_status': get_prop_risk_status(
-            user, account_type=account_type, account_name=account_name, account_id=account_id
-        ),
-        'recent_trades': TradeSerializer(recent_qs, many=True).data,
-    }
+    payload = {}
+    for stage_name, fn in stages:
+        try:
+            payload[stage_name] = fn()
+        except Exception as exc:
+            db_code = exc.args[0] if exc.args and isinstance(exc.args[0], int) else None
+            logger.error(
+                'dashboard_bootstrap_stage_failed stage=%s request_id=%s error_type=%s db_code=%s',
+                stage_name,
+                get_current_request_id(),
+                type(exc).__name__,
+                db_code,
+            )
+            raise
+
     cache.set(cache_key, payload, timeout=180)
     return payload
 

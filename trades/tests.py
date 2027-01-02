@@ -850,5 +850,6 @@ from .platform_tests import TradeZillaPlatformTests  # noqa: E402,F401
 from .security_tests import (  # noqa: E402,F401
     ApiSecurityHardeningTests,
     ArchiveDecompressionAndDownloadSecurityTests,
+    DeployReadinessAndAnalyticsFallbackTests,
     SsrfAndWebhookSecurityTests,
 )

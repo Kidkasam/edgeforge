@@ -81,11 +81,13 @@ def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
 
 
 def _clear_refresh_cookie(response: Response) -> None:
-    response.delete_cookie(
-        key=settings.JWT_REFRESH_COOKIE_NAME,
-        path=settings.JWT_REFRESH_COOKIE_PATH,
-        samesite=settings.JWT_REFRESH_COOKIE_SAMESITE,
-    )
+    paths = {settings.JWT_REFRESH_COOKIE_PATH, '/api/'}
+    for path in paths:
+        response.delete_cookie(
+            key=settings.JWT_REFRESH_COOKIE_NAME,
+            path=path,
+            samesite=settings.JWT_REFRESH_COOKIE_SAMESITE,
+        )
 
 
 def _blacklist_all_refresh_tokens(user: User) -> None:
