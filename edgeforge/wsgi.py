@@ -37,8 +37,12 @@ def _run_boot_migrations():
 
         # Re-check after acquiring lock in case another worker just finished migrating
         executor = MigrationExecutor(connection)
-        if executor.migration_plan(executor.loader.graph.leaf_nodes()):
-            call_command('migrate', interactive=False)
+        plan = executor.migration_plan(executor.loader.graph.leaf_nodes())
+        if plan:
+            logger.info("Applying %d pending migration(s).", len(plan))
+            # Apply trades migrations first so an unrelated app table conflict cannot block app schema updates.
+            call_command('migrate', 'trades', interactive=False, fake_initial=True)
+            call_command('migrate', interactive=False, fake_initial=True)
     finally:
         if is_mysql and acquired_lock:
             try:
