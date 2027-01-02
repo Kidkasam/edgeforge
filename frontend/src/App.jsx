@@ -484,6 +484,17 @@ const HomeLoader = ({ onOpenAddTrade }) => {
   return isAuthenticated ? <Dashboard onOpenAddTrade={onOpenAddTrade} /> : <Landing />;
 };
 
+const RoutedAccountProvider = ({ children }) => {
+  const location = useLocation();
+  // On "/", Dashboard's bootstrap call populates accountsSummary in the query cache directly.
+  const deferInitialSummary = location.pathname === '/';
+  return (
+    <AccountProvider deferInitialSummary={deferInitialSummary}>
+      {children}
+    </AccountProvider>
+  );
+};
+
 function App() {
   return (
     <ErrorBoundary>
@@ -491,11 +502,11 @@ function App() {
         <AuthProvider>
           <ThemeProvider>
             <ToastProvider>
-              <AccountProvider>
-                <Router>
+              <Router>
+                <RoutedAccountProvider>
                   <AppContent />
-                </Router>
-              </AccountProvider>
+                </RoutedAccountProvider>
+              </Router>
             </ToastProvider>
           </ThemeProvider>
         </AuthProvider>

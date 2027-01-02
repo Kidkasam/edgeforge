@@ -51,19 +51,37 @@ export default function Dashboard({ onOpenAddTrade }) {
     if (isLoading) return <DashboardSkeleton />;
 
     if (error && !overview && !stats) {
-        const isForbidden = error?.response?.status === 403;
+        const status = error?.response?.status;
+        const isForbidden = status === 403;
+        const isServerError = typeof status === 'number' && status >= 500 && status <= 599;
+        const isNetworkError = !error?.response;
+        const requestId = error?.response?.headers?.['x-request-id']
+            || error?.response?.headers?.['X-Request-ID']
+            || error?.response?.data?.request_id
+            || '';
+
+        let errorTitle = 'Unable to load analytics';
+        let errorText = 'Please try again in a moment.';
+        if (isForbidden) {
+            errorTitle = 'Access restricted';
+            errorText = error?.response?.data?.detail || 'You do not have permission to view analytics for this account.';
+        } else if (isServerError) {
+            errorTitle = 'Server error loading analytics';
+            errorText = error?.response?.data?.error || 'The API returned an unexpected server error. Please retry shortly.';
+        } else if (isNetworkError) {
+            errorTitle = 'Unable to reach the API server';
+            errorText = 'The server did not respond. Check your network or try again once the API is awake.';
+        }
+
         return (
             <div className="dash-container dash-error-wrap">
                 <div className="dash-error-card">
                     <AlertTriangle size={22} className="dash-error-icon" />
-                    <h1 className="dash-error-title">
-                        {isForbidden ? 'Access restricted' : 'Unable to load analytics'}
-                    </h1>
-                    <p className="dash-error-text">
-                        {isForbidden
-                            ? (error?.response?.data?.detail || 'You do not have permission to view analytics for this account.')
-                            : 'Check your connection to the API server and try again.'}
-                    </p>
+                    <h1 className="dash-error-title">{errorTitle}</h1>
+                    <p className="dash-error-text">{errorText}</p>
+                    {isServerError && requestId ? (
+                        <p className="dash-error-ref">Reference ID: {requestId}</p>
+                    ) : null}
                     <button
                         type="button"
                         onClick={() => refetchAll()}

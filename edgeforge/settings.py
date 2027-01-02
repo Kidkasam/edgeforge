@@ -199,6 +199,7 @@ if database_url:
 
     if is_tidb:
         DATABASES['default'].setdefault('OPTIONS', {})
+        DATABASES['default']['OPTIONS'].setdefault('init_command', "SET sql_mode='STRICT_TRANS_TABLES'")
         if os.path.exists('/etc/ssl/certs/ca-certificates.crt'):
             DATABASES['default']['OPTIONS']['ssl'] = {'ca': '/etc/ssl/certs/ca-certificates.crt'}
         else:

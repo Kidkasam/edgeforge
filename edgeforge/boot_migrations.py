@@ -10,10 +10,73 @@ from django.db.migrations.executor import MigrationExecutor
 logger = logging.getLogger(__name__)
 
 _SAFE_COL_TYPE_RE = re.compile(r'^[a-zA-Z0-9_() ]{1,64}$')
+_MIGRATION_0016 = '0016_alter_strategy_options_strategy_market_conditions_and_more'
+_MIGRATION_0015 = '0015_ensure_user_defaults_and_link_orphans'
+
+REQUIRED_TABLES: tuple[str, ...] = (
+    'trades_trade',
+    'trades_tradingaccount',
+    'trades_strategy',
+    'trades_mistaketag',
+    'trades_trade_mistakes',
+    'trades_tradeexecution',
+    'trades_tradeimage',
+    'trades_tradecomment',
+    'trades_importbatch',
+    'trades_alertnotification',
+    'trades_userprofile',
+    'token_blacklist_outstandingtoken',
+    'token_blacklist_blacklistedtoken',
+)
+
+REQUIRED_COLUMNS: dict[str, tuple[str, ...]] = {
+    'trades_trade': (
+        'account_id',
+        'executed_at',
+        'closed_at',
+        'mae_price',
+        'mfe_price',
+        'mae_pips',
+        'mfe_pips',
+        'realized_r',
+        'hold_duration_minutes',
+        'adherence_score',
+        'rule_checks',
+        'ohlc_data',
+        'import_batch_id',
+        'external_ticket',
+        'is_sample',
+        'contract_size',
+        'quote_to_account_rate',
+        'manual_pnl_override',
+        'allow_trailed_sl',
+    ),
+    'trades_strategy': (
+        'market_conditions',
+        'reference_image',
+        'rules',
+    ),
+    'trades_tradingaccount': (
+        'consistency_target_pct',
+        'max_lot_size',
+        'min_trading_days',
+    ),
+    'trades_userprofile': (
+        'alert_webhook_url',
+    ),
+    'token_blacklist_blacklistedtoken': (
+        'token_id',
+    ),
+    'token_blacklist_outstandingtoken': (
+        'jti',
+    ),
+}
+
 _BOOT_STATE: dict = {
     'ran': False,
     'errors': [],
     'repair_action': 'none',
+    'trades_repair_action': 'none',
 }
 
 
@@ -34,6 +97,26 @@ def _record_error(step: str, exc: Exception) -> None:
         'error_type': type(exc).__name__,
         'db_code': _extract_db_code(exc),
     })
+
+
+def get_missing_schema(conn=None) -> list[str]:
+    """Return missing required table names and `table.column` strings without exposing data or SQL."""
+    conn = conn or connection
+    missing: list[str] = []
+    with conn.cursor() as cursor:
+        tables = set(conn.introspection.table_names(cursor))
+        for table in REQUIRED_TABLES:
+            if table not in tables:
+                missing.append(table)
+
+        for table, cols in REQUIRED_COLUMNS.items():
+            if table not in tables:
+                continue
+            existing_cols = {col.name for col in conn.introspection.get_table_description(cursor, table)}
+            for col in cols:
+                if col not in existing_cols:
+                    missing.append(f'{table}.{col}')
+    return missing
 
 
 def repair_partial_token_blacklist(conn=None) -> str:
@@ -111,6 +194,102 @@ def repair_partial_token_blacklist(conn=None) -> str:
         return 'recreated_preserving_outstanding'
 
 
+def repair_partial_trades_0016(conn=None) -> str:
+    """Idempotently finish a partially applied trades.0016 on MySQL/TiDB without dropping or altering existing data."""
+    conn = conn or connection
+    if conn.vendor != 'mysql':
+        return 'skipped_vendor'
+
+    executor = MigrationExecutor(conn)
+    applied = executor.loader.applied_migrations
+    if ('trades', _MIGRATION_0016) in applied:
+        return 'already_applied'
+    if ('trades', _MIGRATION_0015) not in applied:
+        return 'waiting_for_0015'
+
+    mig_key = ('trades', _MIGRATION_0016)
+    migration = executor.loader.disk_migrations.get(mig_key)
+    if migration is None:
+        return 'migration_not_found'
+
+    pre_state = executor.loader.project_state([('trades', _MIGRATION_0015)])
+    post_state = pre_state.clone()
+    migration.mutate_state(post_state, preserve=True)
+    post_apps = post_state.apps
+
+    from django.db import migrations as dj_migrations
+
+    created_tables = 0
+    added_fields = 0
+    with conn.cursor() as cursor:
+        existing_tables = set(conn.introspection.table_names(cursor))
+
+    # Pass 1: Create any missing models (safe — never touches existing tables)
+    with conn.schema_editor(atomic=False) as schema_editor:
+        for op in migration.operations:
+            if not isinstance(op, dj_migrations.CreateModel):
+                continue
+            model = post_apps.get_model('trades', op.name)
+            db_table = model._meta.db_table
+            if db_table not in existing_tables:
+                logger.warning("Creating missing trades.0016 table: %s", db_table)
+                schema_editor.create_model(model)
+                existing_tables.add(db_table)
+                created_tables += 1
+
+        # Pass 2: Add any missing columns or M2M join tables (safe — never alters/drops existing columns)
+        for op in migration.operations:
+            if not isinstance(op, dj_migrations.AddField):
+                continue
+            model = post_apps.get_model('trades', op.model_name)
+            field = model._meta.get_field(op.name)
+            if field.many_to_many:
+                m2m_table = field.m2m_db_table()
+                if m2m_table not in existing_tables:
+                    logger.warning("Creating missing trades.0016 M2M table: %s", m2m_table)
+                    schema_editor.add_field(model, field)
+                    existing_tables.add(m2m_table)
+                    added_fields += 1
+                continue
+
+            db_table = model._meta.db_table
+            with conn.cursor() as cursor:
+                existing_cols = {col.name for col in conn.introspection.get_table_description(cursor, db_table)}
+            if field.column not in existing_cols:
+                logger.warning("Adding missing trades.0016 column: %s.%s", db_table, field.column)
+                schema_editor.add_field(model, field)
+                added_fields += 1
+
+        # Pass 3: Add missing unique constraints declared in 0016 if absent
+        for op in migration.operations:
+            if not isinstance(op, dj_migrations.AddConstraint):
+                continue
+            model = post_apps.get_model('trades', op.model_name)
+            db_table = model._meta.db_table
+            with conn.cursor() as cursor:
+                constraints = conn.introspection.get_constraints(cursor, db_table)
+            if op.constraint.name not in constraints:
+                try:
+                    schema_editor.add_constraint(model, op.constraint)
+                except Exception as c_exc:
+                    logger.warning("Constraint %s skipped during 0016 repair: %s", op.constraint.name, c_exc)
+
+    # Verify every 0016 table and column physically exists before recording migration fake-applied
+    missing_after = get_missing_schema(conn)
+    trades_0016_missing = [m for m in missing_after if m.startswith('trades_')]
+    if not trades_0016_missing:
+        logger.warning(
+            "trades.0016 schema verified complete (created_tables=%d, added_fields=%d); marking fake-applied.",
+            created_tables,
+            added_fields,
+        )
+        call_command('migrate', 'trades', _MIGRATION_0016, fake=True, interactive=False)
+        return f'reconciled_0016_t{created_tables}_f{added_fields}'
+
+    logger.error("trades.0016 still missing items after repair: %s", trades_0016_missing)
+    return 'incomplete_after_repair'
+
+
 def _reconcile_modern_token_blacklist_history(conn=None) -> str:
     """If token_blacklist tables already carry the post-0007 schema without migration rows, fake through 0007 safely."""
     conn = conn or connection
@@ -167,8 +346,9 @@ def run_boot_migrations() -> dict:
             logger.exception("token_blacklist stub repair failed: %s", exc)
             _record_error('token_blacklist_repair', exc)
 
-        # Step 2: Apply trades migrations independently.
+        # Step 2: Repair partial trades.0016 safely, then apply remaining trades migrations.
         try:
+            _BOOT_STATE['trades_repair_action'] = repair_partial_trades_0016(connection)
             call_command('migrate', 'trades', interactive=False, fake_initial=True)
         except Exception as exc:
             logger.exception("trades migration failed during WSGI startup: %s", exc)
@@ -204,8 +384,7 @@ def run_boot_migrations() -> dict:
 def get_schema_health() -> dict:
     """Return secret-free schema readiness flags without exposing SQL, credentials, or user data."""
     pending_apps: list[str] = []
-    auth_tokens_ready = False
-    trades_schema_ready = False
+    missing_schema: list[str] = []
 
     try:
         executor = MigrationExecutor(connection)
@@ -215,33 +394,21 @@ def get_schema_health() -> dict:
         pending_apps = ['unknown']
 
     try:
-        with connection.cursor() as cursor:
-            tables = set(connection.introspection.table_names(cursor))
-            if 'token_blacklist_blacklistedtoken' in tables and 'token_blacklist_outstandingtoken' in tables:
-                blk_cols = {
-                    col.name
-                    for col in connection.introspection.get_table_description(cursor, 'token_blacklist_blacklistedtoken')
-                }
-                out_cols = {
-                    col.name
-                    for col in connection.introspection.get_table_description(cursor, 'token_blacklist_outstandingtoken')
-                }
-                auth_tokens_ready = 'token_id' in blk_cols and 'jti' in out_cols
-
-            if 'trades_trade' in tables and 'trades_alertnotification' in tables:
-                trade_cols = {
-                    col.name
-                    for col in connection.introspection.get_table_description(cursor, 'trades_trade')
-                }
-                trades_schema_ready = {'executed_at', 'ohlc_data', 'account_id'}.issubset(trade_cols)
+        missing_schema = get_missing_schema(connection)
     except Exception:
-        pass
+        missing_schema = ['introspection_error']
+
+    auth_tokens_ready = not any(m.startswith('token_blacklist_') for m in missing_schema)
+    trades_schema_ready = not any(m.startswith('trades_') for m in missing_schema)
+    schema_ok = (not pending_apps) and (not missing_schema)
 
     return {
-        'schema_ok': (not pending_apps) and auth_tokens_ready and trades_schema_ready,
+        'schema_ok': schema_ok,
         'auth_tokens_ready': auth_tokens_ready,
         'trades_schema_ready': trades_schema_ready,
         'pending_apps': pending_apps,
+        'missing_schema': missing_schema,
         'repair_action': _BOOT_STATE['repair_action'],
+        'trades_repair_action': _BOOT_STATE['trades_repair_action'],
         'migration_errors': list(_BOOT_STATE['errors']),
     }

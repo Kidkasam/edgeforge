@@ -58,6 +58,61 @@ jobs:
           FRONTEND_URL: "https://edgeforge-nu.vercel.app"
         run: python manage.py test --noinput -v 2
 
+  backend-mysql:
+    name: Django MySQL 8 Compatibility & Migration Gate
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_root_password
+          MYSQL_DATABASE: edgeforge_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DEBUG: "False"
+      USE_MYSQL: "True"
+      MYSQL_DATABASE: edgeforge_ci
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ci_root_password
+      MYSQL_HOST: "127.0.0.1"
+      MYSQL_PORT: "3306"
+      SECURE_SSL_REDIRECT: "True"
+      ALLOWED_HOSTS: "localhost,127.0.0.1"
+      CORS_ALLOWED_ORIGINS: "https://edgeforge-nu.vercel.app"
+      FRONTEND_URL: "https://edgeforge-nu.vercel.app"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
+
+      - name: Install backend production dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements/prod.txt
+
+      - name: Generate ephemeral CI Django secret key
+        run: |
+          python -c "import secrets; print('SECRET_KEY=' + secrets.token_urlsafe(50))" >> "$GITHUB_ENV"
+
+      - name: Verify migrations are up to date (MySQL)
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Apply migrations cleanly (MySQL)
+        run: python manage.py migrate --noinput
+
+      - name: Run Django test suite (MySQL)
+        run: python manage.py test --noinput -v 2
+
   frontend:
     name: TypeScript, ESLint, Vitest & Vite Build Gate
     runs-on: ubuntu-latest

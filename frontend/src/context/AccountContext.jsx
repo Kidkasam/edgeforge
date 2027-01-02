@@ -42,7 +42,7 @@ function extractAvailableAccountNames(accountsSummary, filterType) {
     return names;
 }
 
-export const AccountProvider = ({ children }) => {
+export const AccountProvider = ({ children, deferInitialSummary = false }) => {
     const { isAuthenticated, username } = useAuth();
 
     const [selectionState, setSelectionState] = useState(() => ({
@@ -107,27 +107,26 @@ export const AccountProvider = ({ children }) => {
 
     const { data, isFetching, refetch } = useQuery({
         queryKey: queryKeys.accountsSummary(),
-        queryFn: async () => {
-            const payload = await tradeService.getAccountsSummary();
-            const buckets = Array.isArray(payload) ? payload : (payload?.individual || []);
-            const currentStoredName = readStoredSelection('edgeforge_selected_account_name', activeUser);
-            const currentStoredType = readStoredSelection('edgeforge_selected_account_type', activeUser);
-            if (currentStoredName && currentStoredName !== 'ALL') {
-                const validNames = extractAvailableAccountNames(buckets, currentStoredType);
-                if (!validNames.has(currentStoredName.trim().toLowerCase())) {
-                    try {
-                        if (activeUser) {
-                            localStorage.setItem(scopedKey('edgeforge_selected_account_name', activeUser), 'ALL');
-                        }
-                    } catch {
-                        // Ignore storage errors cleanly.
-                    }
+        queryFn: async () => tradeService.getAccountsSummary(),
+        enabled: isAuthenticated && !deferInitialSummary,
+    });
+
+    useEffect(() => {
+        if (!data || !activeUser) return;
+        const buckets = Array.isArray(data) ? data : (data?.individual || []);
+        const currentStoredName = readStoredSelection('edgeforge_selected_account_name', activeUser);
+        const currentStoredType = readStoredSelection('edgeforge_selected_account_type', activeUser);
+        if (currentStoredName && currentStoredName !== 'ALL') {
+            const validNames = extractAvailableAccountNames(buckets, currentStoredType);
+            if (!validNames.has(currentStoredName.trim().toLowerCase())) {
+                try {
+                    localStorage.setItem(scopedKey('edgeforge_selected_account_name', activeUser), 'ALL');
+                } catch {
+                    // Ignore storage errors cleanly.
                 }
             }
-            return payload;
-        },
-        enabled: isAuthenticated,
-    });
+        }
+    }, [data, activeUser]);
 
     const accountsSummary = useMemo(() => {
         if (!data) return [];

@@ -696,3 +696,150 @@ class ApiSecurityHardeningTests(APITestCase):
             r2 = self.client.post('/api/v1/auth/resend-verification/')
             self.assertEqual(r2.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
             self.assertEqual(mock_send.call_count, 1)
+
+
+@override_settings(SECURE_SSL_REDIRECT=False)
+class DeployReadinessAndAnalyticsFallbackTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(username='rel_u', email='relu@edgeforge.test', password='StrongPassword!9')
+        self.acct = TradingAccount.objects.create(user=self.user, name='Main', account_type='PROP_FIRM')
+        refresh = RefreshToken.for_user(self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {refresh.access_token}')
+
+    def test_schema_health_detects_missing_0016_tables_and_columns(self):
+        from edgeforge import boot_migrations as bm
+
+        mock_conn = MagicMock()
+        mock_cur = MagicMock()
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cur
+
+        # Omit trades_mistaketag and omit trades_strategy.rules + trades_tradingaccount.max_lot_size
+        present_tables = [t for t in bm.REQUIRED_TABLES if t != 'trades_mistaketag']
+        mock_conn.introspection.table_names.return_value = present_tables
+
+        def _fake_desc(_cur, tbl):
+            cols = list(bm.REQUIRED_COLUMNS.get(tbl, ()))
+            if tbl == 'trades_strategy':
+                cols = [c for c in cols if c != 'rules']
+            elif tbl == 'trades_tradingaccount':
+                cols = [c for c in cols if c != 'max_lot_size']
+            out = []
+            for name in cols:
+                m = MagicMock()
+                m.name = name
+                out.append(m)
+            return out
+
+        mock_conn.introspection.get_table_description.side_effect = _fake_desc
+
+        missing = bm.get_missing_schema(mock_conn)
+        self.assertIn('trades_mistaketag', missing)
+        self.assertIn('trades_strategy.rules', missing)
+        self.assertIn('trades_tradingaccount.max_lot_size', missing)
+        self.assertNotIn('trades_trade.ohlc_data', missing)
+
+        with patch.object(bm, 'get_missing_schema', return_value=missing):
+            with patch.object(bm, 'MigrationExecutor') as mock_exec:
+                mock_exec.return_value.migration_plan.return_value = []
+                health = bm.get_schema_health()
+                self.assertFalse(health['schema_ok'])
+                self.assertFalse(health['trades_schema_ready'])
+                self.assertTrue(health['auth_tokens_ready'])
+                self.assertEqual(health['missing_schema'], missing)
+
+    def test_equity_curve_python_fallback_matches_sql_window_output(self):
+        from django.db import OperationalError
+        from .selectors.analytics import _compute_per_trade_running_equity_python, get_equity_curve
+
+        Trade.objects.create(
+            user=self.user,
+            account=self.acct,
+            market_pair='EURUSD',
+            buy_sell='BUY',
+            entry_price=Decimal('1.100000'),
+            exit_price=Decimal('1.105000'),
+            stop_loss=Decimal('1.098000'),
+            take_profit=Decimal('1.106000'),
+            lot_size=Decimal('1.00'),
+            trade_date=date(2026, 12, 1),
+        )
+        Trade.objects.create(
+            user=self.user,
+            account=self.acct,
+            market_pair='EURUSD',
+            buy_sell='SELL',
+            entry_price=Decimal('1.105000'),
+            exit_price=Decimal('1.107000'),
+            stop_loss=Decimal('1.108000'),
+            take_profit=Decimal('1.100000'),
+            lot_size=Decimal('1.00'),
+            trade_date=date(2026, 12, 2),
+        )
+
+        # Compute normal SQL window result first
+        normal = get_equity_curve(self.user)
+        qs = Trade.objects.filter(user=self.user)
+        fallback = _compute_per_trade_running_equity_python(qs)
+        self.assertEqual(normal['per_trade'], fallback)
+
+        # Verify get_equity_curve transparently falls back on OperationalError
+        with patch('trades.selectors.analytics.Window', side_effect=OperationalError('window unsupported')):
+            degraded = get_equity_curve(self.user)
+            self.assertEqual(degraded['per_trade'], normal['per_trade'])
+
+    def test_clear_refresh_cookie_clears_v1_and_legacy_api_paths(self):
+        from django.http import HttpResponse
+        from .api.auth import _clear_refresh_cookie
+
+        resp = HttpResponse()
+        _clear_refresh_cookie(resp)
+        set_cookie_headers = [v for k, v in resp.cookies.items() if k.startswith(settings.JWT_REFRESH_COOKIE_NAME)]
+        # Verify both paths are emitted in raw Set-Cookie headers
+        raw_headers = resp.headers.getlist('Set-Cookie') if hasattr(resp.headers, 'getlist') else [str(v) for v in resp.cookies.values()]
+        # Django SimpleCookie keys by cookie name so verify delete_cookie calls directly
+        deleted_paths = []
+        orig_delete = resp.delete_cookie
+
+        def _capture_delete(key, path='/', domain=None, samesite=None):
+            deleted_paths.append(path)
+            return orig_delete(key, path=path, domain=domain, samesite=samesite)
+
+        with patch.object(resp, 'delete_cookie', side_effect=_capture_delete):
+            _clear_refresh_cookie(resp)
+
+        self.assertIn('/api/v1/auth/', deleted_paths)
+        self.assertIn('/api/', deleted_paths)
+        self.assertIsNotNone(set_cookie_headers)
+        self.assertIsNotNone(raw_headers)
+
+    def test_dashboard_bootstrap_returns_503_with_request_id_on_db_error(self):
+        from django.db import OperationalError
+
+        with patch('trades.api.analytics.get_dashboard_bootstrap', side_effect=OperationalError(1054, 'Unknown column')):
+            resp = self.client.get('/api/v1/dashboard/bootstrap/?timeframe=ALL', HTTP_X_REQUEST_ID='req-boot-503')
+            self.assertEqual(resp.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+            self.assertEqual(resp.data['request_id'], 'req-boot-503')
+            self.assertEqual(resp['X-Request-ID'], 'req-boot-503')
+            self.assertIn('error', resp.data)
+
+    def test_health_endpoint_returns_503_when_schema_unready_and_200_with_live_flag(self):
+        unready = {
+            'schema_ok': False,
+            'auth_tokens_ready': True,
+            'trades_schema_ready': False,
+            'pending_apps': ['trades'],
+            'missing_schema': ['trades_mistaketag'],
+            'repair_action': 'none',
+            'trades_repair_action': 'none',
+            'migration_errors': [],
+        }
+        with patch('edgeforge.boot_migrations.get_schema_health', return_value=unready):
+            r_ready = self.client.get('/api/health/')
+            self.assertEqual(r_ready.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+            self.assertEqual(r_ready.json()['status'], 'degraded')
+            self.assertEqual(r_ready.json()['missing_schema'], ['trades_mistaketag'])
+
+            r_live = self.client.get('/api/health/?live=1')
+            self.assertEqual(r_live.status_code, status.HTTP_200_OK)
+            self.assertEqual(r_live.json()['status'], 'alive')

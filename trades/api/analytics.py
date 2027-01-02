@@ -1,4 +1,7 @@
 from datetime import date
+import logging
+
+from django.db import OperationalError, ProgrammingError
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import permissions, status
@@ -6,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from decimal import Decimal
+from ..middleware import get_current_request_id
 from ..selectors.analytics import (
     get_accounts_summary,
     get_calendar_summary,
@@ -65,13 +69,29 @@ class DashboardBootstrapView(APIView):
     )
     def get(self, request):
         timeframe = request.query_params.get('timeframe', 'ALL')
-        return Response(
-            get_dashboard_bootstrap(
+        req_id = getattr(request, 'request_id', get_current_request_id())
+        try:
+            payload = get_dashboard_bootstrap(
                 request.user,
                 timeframe=timeframe,
                 **_extract_account_filters(request),
             )
-        )
+            return Response(payload)
+        except (OperationalError, ProgrammingError) as exc:
+            db_code = exc.args[0] if exc.args and isinstance(exc.args[0], int) else None
+            logging.getLogger(__name__).error(
+                'dashboard_bootstrap_db_unavailable request_id=%s error_type=%s db_code=%s',
+                req_id,
+                type(exc).__name__,
+                db_code,
+            )
+            return Response(
+                {
+                    'error': 'Analytics schema is temporarily unavailable. Please retry shortly.',
+                    'request_id': req_id,
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
 
 
 class OverviewView(APIView):
