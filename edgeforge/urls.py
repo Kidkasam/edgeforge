@@ -23,11 +23,17 @@ def health_view(request):
     except Exception:
         db_ok = False
 
+    payload = {"status": "healthy" if db_ok else "degraded", "database": db_ok}
+    if db_ok:
+        try:
+            from edgeforge.boot_migrations import get_schema_health
+
+            payload.update(get_schema_health())
+        except Exception:
+            payload["schema_ok"] = False
+
     status_code = 200 if db_ok else 503
-    return JsonResponse(
-        {"status": "healthy" if db_ok else "degraded", "database": db_ok},
-        status=status_code,
-    )
+    return JsonResponse(payload, status=status_code)
 
 
 urlpatterns = [
