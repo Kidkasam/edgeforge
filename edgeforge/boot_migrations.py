@@ -24,6 +24,11 @@ REQUIRED_TABLES: tuple[str, ...] = (
     'trades_tradecomment',
     'trades_importbatch',
     'trades_alertnotification',
+    'trades_brokersynckey',
+    'trades_dailyjournalentry',
+    'trades_economicevent',
+    'trades_sharelink',
+    'trades_usersubscription',
     'trades_userprofile',
     'token_blacklist_outstandingtoken',
     'token_blacklist_blacklistedtoken',
@@ -194,6 +199,49 @@ def repair_partial_token_blacklist(conn=None) -> str:
         return 'recreated_preserving_outstanding'
 
 
+def _flush_deferred_sql(schema_editor, conn, *, fallback_index_table: str = '', fallback_index_col: str = '') -> list[int]:
+    """Execute each deferred FK/index DDL separately so TiDB quirks on one constraint never block others."""
+    statements = list(schema_editor.deferred_sql)
+    schema_editor.deferred_sql.clear()
+    failed_codes: list[int] = []
+    for sql in statements:
+        try:
+            schema_editor.execute(sql)
+        except Exception as exc:
+            code = _extract_db_code(exc)
+            failed_codes.append(code if code is not None else -1)
+            logger.warning(
+                "Deferred DDL skipped during trades.0016 repair (error_type=%s db_code=%s): %s",
+                type(exc).__name__,
+                code,
+                exc,
+            )
+
+    if failed_codes and fallback_index_table and fallback_index_col:
+        try:
+            with conn.cursor() as cursor:
+                constraints = conn.introspection.get_constraints(cursor, fallback_index_table)
+            has_idx = any(
+                c.get('index') and fallback_index_col in (c.get('columns') or [])
+                for c in constraints.values()
+            )
+            if not has_idx:
+                idx_name = f"idx_{fallback_index_table}_{fallback_index_col}"[:60]
+                qn = conn.ops.quote_name
+                schema_editor.execute(
+                    f"CREATE INDEX {qn(idx_name)} ON {qn(fallback_index_table)} ({qn(fallback_index_col)})"
+                )
+        except Exception as idx_exc:
+            logger.warning(
+                "Fallback index creation skipped for %s.%s (error_type=%s db_code=%s)",
+                fallback_index_table,
+                fallback_index_col,
+                type(idx_exc).__name__,
+                _extract_db_code(idx_exc),
+            )
+    return failed_codes
+
+
 def repair_partial_trades_0016(conn=None) -> str:
     """Idempotently finish a partially applied trades.0016 on MySQL/TiDB without dropping or altering existing data."""
     conn = conn or connection
@@ -223,8 +271,12 @@ def repair_partial_trades_0016(conn=None) -> str:
     with conn.cursor() as cursor:
         existing_tables = set(conn.introspection.table_names(cursor))
 
-    # Pass 1: Create any missing models (safe — never touches existing tables)
     with conn.schema_editor(atomic=False) as schema_editor:
+        # TiDB rejects `ALTER TABLE ... ADD COLUMN col, ADD CONSTRAINT FOREIGN KEY (col)` (ERROR 1072).
+        # Setting sql_create_column_inline_fk = None splits ADD COLUMN and ADD CONSTRAINT into separate statements.
+        schema_editor.sql_create_column_inline_fk = None
+
+        # Pass 1: Create any missing models (safe — never touches existing tables)
         for op in migration.operations:
             if not isinstance(op, dj_migrations.CreateModel):
                 continue
@@ -233,6 +285,7 @@ def repair_partial_trades_0016(conn=None) -> str:
             if db_table not in existing_tables:
                 logger.warning("Creating missing trades.0016 table: %s", db_table)
                 schema_editor.create_model(model)
+                _flush_deferred_sql(schema_editor, conn)
                 existing_tables.add(db_table)
                 created_tables += 1
 
@@ -247,6 +300,7 @@ def repair_partial_trades_0016(conn=None) -> str:
                 if m2m_table not in existing_tables:
                     logger.warning("Creating missing trades.0016 M2M table: %s", m2m_table)
                     schema_editor.add_field(model, field)
+                    _flush_deferred_sql(schema_editor, conn)
                     existing_tables.add(m2m_table)
                     added_fields += 1
                 continue
@@ -257,6 +311,12 @@ def repair_partial_trades_0016(conn=None) -> str:
             if field.column not in existing_cols:
                 logger.warning("Adding missing trades.0016 column: %s.%s", db_table, field.column)
                 schema_editor.add_field(model, field)
+                _flush_deferred_sql(
+                    schema_editor,
+                    conn,
+                    fallback_index_table=db_table if field.remote_field else '',
+                    fallback_index_col=field.column if field.remote_field else '',
+                )
                 added_fields += 1
 
         # Pass 3: Add missing unique constraints declared in 0016 if absent
@@ -270,7 +330,9 @@ def repair_partial_trades_0016(conn=None) -> str:
             if op.constraint.name not in constraints:
                 try:
                     schema_editor.add_constraint(model, op.constraint)
+                    _flush_deferred_sql(schema_editor, conn)
                 except Exception as c_exc:
+                    schema_editor.deferred_sql.clear()
                     logger.warning("Constraint %s skipped during 0016 repair: %s", op.constraint.name, c_exc)
 
     # Verify every 0016 table and column physically exists before recording migration fake-applied
@@ -345,9 +407,15 @@ def run_boot_migrations() -> dict:
             logger.exception("token_blacklist stub repair failed: %s", exc)
             _record_error('token_blacklist_repair', exc)
 
-        # Step 2: Repair partial trades.0016 safely, then apply remaining trades migrations.
+        # Step 2a: Repair partial trades.0016 safely and always record outcome.
         try:
             _BOOT_STATE['trades_repair_action'] = repair_partial_trades_0016(connection)
+        except Exception as exc:
+            logger.exception("trades.0016 repair failed during WSGI startup: %s", exc)
+            _record_error('trades_repair', exc)
+
+        # Step 2b: Apply remaining trades migrations (e.g., 0017, 0018).
+        try:
             call_command('migrate', 'trades', interactive=False, fake_initial=True)
         except Exception as exc:
             logger.exception("trades migration failed during WSGI startup: %s", exc)
