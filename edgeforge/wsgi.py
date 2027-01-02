@@ -12,6 +12,64 @@ application = get_wsgi_application()
 logger = logging.getLogger(__name__)
 
 
+def _repair_partial_token_blacklist(connection):
+    """Repair an aborted non-transactional token_blacklist.0001_initial on MySQL/TiDB without touching user/trade data."""
+    if connection.vendor != 'mysql':
+        return
+    with connection.cursor() as cursor:
+        tables = set(connection.introspection.table_names(cursor))
+        if 'token_blacklist_blacklistedtoken' not in tables:
+            return
+        blk_cols = {col.name for col in connection.introspection.get_table_description(cursor, 'token_blacklist_blacklistedtoken')}
+        if 'token_id' in blk_cols:
+            return
+
+        cursor.execute("SELECT COUNT(*) FROM token_blacklist_blacklistedtoken")
+        if cursor.fetchone()[0] != 0:
+            logger.error("token_blacklist_blacklistedtoken lacks token_id but is non-empty; refusing automatic repair.")
+            return
+
+        if 'token_blacklist_outstandingtoken' not in tables:
+            logger.warning("Dropping empty partial token_blacklist_blacklistedtoken stub so 0001_initial can run cleanly.")
+            cursor.execute("DROP TABLE token_blacklist_blacklistedtoken")
+            return
+
+        cursor.execute("SELECT COUNT(*) FROM token_blacklist_outstandingtoken")
+        out_count = cursor.fetchone()[0]
+        if out_count == 0:
+            logger.warning("Dropping empty partial token_blacklist tables so 0001_initial..0013 can run cleanly.")
+            cursor.execute("DROP TABLE token_blacklist_blacklistedtoken")
+            cursor.execute("DROP TABLE token_blacklist_outstandingtoken")
+            return
+
+        cursor.execute(
+            "SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS "
+            "WHERE TABLE_SCHEMA = DATABASE() "
+            "AND TABLE_NAME = 'token_blacklist_outstandingtoken' "
+            "AND COLUMN_NAME = 'id'"
+        )
+        row = cursor.fetchone()
+        col_type = (row[0] if row else 'bigint').strip()
+        if not col_type.replace(' ', '').replace('(', '').replace(')', '').isalnum():
+            raise ValueError(f"Unexpected COLUMN_TYPE for outstandingtoken.id: {col_type!r}")
+
+        logger.warning(
+            "Recreating empty partial token_blacklist_blacklistedtoken stub with token_id (%s) while keeping %d outstanding token(s).",
+            col_type,
+            out_count,
+        )
+        cursor.execute("DROP TABLE token_blacklist_blacklistedtoken")
+        cursor.execute(
+            f"CREATE TABLE token_blacklist_blacklistedtoken ("
+            f"`id` bigint AUTO_INCREMENT NOT NULL PRIMARY KEY, "
+            f"`blacklisted_at` datetime(6) NOT NULL, "
+            f"`token_id` {col_type} NOT NULL UNIQUE, "
+            f"CONSTRAINT `tb_blacklisted_token_id_fk` FOREIGN KEY (`token_id`) "
+            f"REFERENCES `token_blacklist_outstandingtoken` (`id`)"
+            f")"
+        )
+
+
 def _run_boot_migrations():
     from django.core.management import call_command
     from django.db import connection
@@ -42,6 +100,8 @@ def _run_boot_migrations():
             logger.info("Applying %d pending migration(s).", len(plan))
             # Apply trades migrations first so an unrelated app table conflict cannot block app schema updates.
             call_command('migrate', 'trades', interactive=False, fake_initial=True)
+            if ('token_blacklist', '0001_initial') not in executor.loader.applied_migrations:
+                _repair_partial_token_blacklist(connection)
             call_command('migrate', interactive=False, fake_initial=True)
     finally:
         if is_mysql and acquired_lock:
