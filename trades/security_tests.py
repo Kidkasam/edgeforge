@@ -846,8 +846,36 @@ class DeployReadinessAndAnalyticsFallbackTests(APITestCase):
 
 
 class PartialTrades0016RepairTests(TransactionTestCase):
-    def test_repair_partial_trades_0016_applies_mutated_post_state_and_creates_missing_items(self):
-        from django.db import connection
+    def _simulate_partial_0016(self, connection, recorder, bm, post_apps):
+        trade_model = post_apps.get_model('trades', 'Trade')
+        mistake_model = post_apps.get_model('trades', 'MistakeTag')
+        exec_model = post_apps.get_model('trades', 'TradeExecution')
+        image_model = post_apps.get_model('trades', 'TradeImage')
+        comment_model = post_apps.get_model('trades', 'TradeComment')
+        import_batch_field = trade_model._meta.get_field('import_batch')
+        mistakes_field = trade_model._meta.get_field('mistakes')
+
+        mig_0017 = '0017_backtestdataset_backtestcandle_backtestsession_and_more'
+        mig_0018 = '0018_backtestsession_current_time_and_more'
+        recorder.migration_qs.filter(
+            app='trades',
+            name__in=[bm._MIGRATION_0016, mig_0017, mig_0018],
+        ).delete()
+
+        # Reproduce the exact 6 missing items reported by Render /api/health/
+        with connection.schema_editor(atomic=False) as editor:
+            editor.sql_create_column_inline_fk = None
+            editor.remove_field(trade_model, mistakes_field)
+            editor.remove_field(trade_model, import_batch_field)
+            editor.delete_model(comment_model)
+            editor.delete_model(image_model)
+            editor.delete_model(exec_model)
+            editor.delete_model(mistake_model)
+        return mig_0017, mig_0018
+
+    def test_repair_partial_trades_0016_splits_inline_fk_for_tidb_and_creates_missing_items(self):
+        from django.db import OperationalError, connection
+        from django.db.backends.mysql.schema import DatabaseSchemaEditor as MySQLSchemaEditor
         from django.db.migrations.executor import MigrationExecutor
         from django.db.migrations.recorder import MigrationRecorder
         from edgeforge import boot_migrations as bm
@@ -866,31 +894,20 @@ class PartialTrades0016RepairTests(TransactionTestCase):
         pre_state = executor.loader.project_state([('trades', bm._MIGRATION_0015)])
         post_state = mig.mutate_state(pre_state, preserve=True)
         post_apps = post_state.apps
-
-        trade_model = post_apps.get_model('trades', 'Trade')
-        mistake_model = post_apps.get_model('trades', 'MistakeTag')
-        exec_model = post_apps.get_model('trades', 'TradeExecution')
-        image_model = post_apps.get_model('trades', 'TradeImage')
-        comment_model = post_apps.get_model('trades', 'TradeComment')
-        import_batch_field = trade_model._meta.get_field('import_batch')
-        mistakes_field = trade_model._meta.get_field('mistakes')
-
-        mig_0017 = '0017_backtestdataset_backtestcandle_backtestsession_and_more'
-        mig_0018 = '0018_backtestsession_current_time_and_more'
         recorder = MigrationRecorder(connection)
-        recorder.migration_qs.filter(
-            app='trades',
-            name__in=[bm._MIGRATION_0016, mig_0017, mig_0018],
-        ).delete()
 
-        # Reproduce the exact 6 missing items reported by Render /api/health/
-        with connection.schema_editor(atomic=False) as editor:
-            editor.remove_field(trade_model, mistakes_field)
-            editor.remove_field(trade_model, import_batch_field)
-            editor.delete_model(comment_model)
-            editor.delete_model(image_model)
-            editor.delete_model(exec_model)
-            editor.delete_model(mistake_model)
+        mig_0017, mig_0018 = self._simulate_partial_0016(connection, recorder, bm, post_apps)
+
+        executed_sql = []
+        orig_execute = MySQLSchemaEditor.execute
+
+        def _tidb_guard_execute(self_editor, sql, params=()):
+            sql_text = str(sql)
+            executed_sql.append(sql_text)
+            upper = sql_text.upper()
+            if 'ADD COLUMN' in upper and 'ADD CONSTRAINT' in upper:
+                raise OperationalError(1072, "Key column 'import_batch_id' doesn't exist in table")
+            return orig_execute(self_editor, sql, params)
 
         try:
             missing_before = bm.get_missing_schema(connection)
@@ -906,17 +923,79 @@ class PartialTrades0016RepairTests(TransactionTestCase):
                 },
             )
 
-            action = bm.repair_partial_trades_0016(connection)
+            with patch.object(MySQLSchemaEditor, 'execute', _tidb_guard_execute):
+                action = bm.repair_partial_trades_0016(connection)
+
             self.assertEqual(action, 'reconciled_0016_t4_f2')
             self.assertEqual(bm.get_missing_schema(connection), [])
             self.assertTrue(
                 recorder.migration_qs.filter(app='trades', name=bm._MIGRATION_0016).exists()
             )
+            # Confirm ADD COLUMN import_batch_id and its FOREIGN KEY ran in separate ALTER statements
+            add_col_stmts = [s for s in executed_sql if 'ADD COLUMN' in s.upper() and 'import_batch_id' in s]
+            fk_stmts = [s for s in executed_sql if 'FOREIGN KEY' in s.upper() and 'import_batch_id' in s]
+            self.assertEqual(len(add_col_stmts), 1)
+            self.assertEqual(len(fk_stmts), 1)
+            self.assertNotIn('FOREIGN KEY', add_col_stmts[0].upper())
+
             # Second call is a safe no-op once 0016 is recorded applied
             self.assertEqual(bm.repair_partial_trades_0016(connection), 'already_applied')
             # Verify Trade queryset with import_batch FK + mistakes M2M executes cleanly
             Trade = post_apps.get_model('trades', 'Trade')
             self.assertEqual(list(Trade.objects.select_related('import_batch').prefetch_related('mistakes')), [])
+        finally:
+            if bm.get_missing_schema(connection):
+                bm.repair_partial_trades_0016(connection)
+            for name in (bm._MIGRATION_0016, mig_0017, mig_0018):
+                if not recorder.migration_qs.filter(app='trades', name=name).exists():
+                    recorder.record_applied('trades', name)
+
+    def test_repair_partial_trades_0016_adds_fallback_index_if_deferred_fk_rejected(self):
+        from django.db import OperationalError, connection
+        from django.db.backends.mysql.schema import DatabaseSchemaEditor as MySQLSchemaEditor
+        from django.db.migrations.executor import MigrationExecutor
+        from django.db.migrations.recorder import MigrationRecorder
+        from edgeforge import boot_migrations as bm
+
+        if connection.vendor != 'mysql':
+            self.skipTest('Partial trades.0016 repair is MySQL/TiDB-specific')
+
+        db_name = str(connection.settings_dict.get('NAME', ''))
+        self.assertTrue(
+            db_name.startswith('test_') or db_name == ':memory:',
+            f'Refusing to mutate non-test database: {db_name}',
+        )
+
+        executor = MigrationExecutor(connection)
+        mig = executor.loader.disk_migrations[('trades', bm._MIGRATION_0016)]
+        pre_state = executor.loader.project_state([('trades', bm._MIGRATION_0015)])
+        post_state = mig.mutate_state(pre_state, preserve=True)
+        post_apps = post_state.apps
+        recorder = MigrationRecorder(connection)
+
+        mig_0017, mig_0018 = self._simulate_partial_0016(connection, recorder, bm, post_apps)
+
+        orig_execute = MySQLSchemaEditor.execute
+
+        def _reject_import_batch_fk(self_editor, sql, params=()):
+            sql_text = str(sql)
+            if 'ADD CONSTRAINT' in sql_text.upper() and 'FOREIGN KEY' in sql_text.upper() and 'import_batch_id' in sql_text:
+                raise OperationalError(3780, 'Referencing column and referenced column are incompatible')
+            return orig_execute(self_editor, sql, params)
+
+        try:
+            with patch.object(MySQLSchemaEditor, 'execute', _reject_import_batch_fk):
+                action = bm.repair_partial_trades_0016(connection)
+
+            self.assertEqual(action, 'reconciled_0016_t4_f2')
+            self.assertEqual(bm.get_missing_schema(connection), [])
+            with connection.cursor() as cursor:
+                constraints = connection.introspection.get_constraints(cursor, 'trades_trade')
+            has_idx = any(
+                c.get('index') and 'import_batch_id' in (c.get('columns') or [])
+                for c in constraints.values()
+            )
+            self.assertTrue(has_idx)
         finally:
             if bm.get_missing_schema(connection):
                 bm.repair_partial_trades_0016(connection)
