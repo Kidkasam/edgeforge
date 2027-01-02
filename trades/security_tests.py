@@ -20,7 +20,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from PIL import Image
 from rest_framework import status
@@ -843,3 +843,83 @@ class DeployReadinessAndAnalyticsFallbackTests(APITestCase):
             r_live = self.client.get('/api/health/?live=1')
             self.assertEqual(r_live.status_code, status.HTTP_200_OK)
             self.assertEqual(r_live.json()['status'], 'alive')
+
+
+class PartialTrades0016RepairTests(TransactionTestCase):
+    def test_repair_partial_trades_0016_applies_mutated_post_state_and_creates_missing_items(self):
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+        from django.db.migrations.recorder import MigrationRecorder
+        from edgeforge import boot_migrations as bm
+
+        if connection.vendor != 'mysql':
+            self.skipTest('Partial trades.0016 repair is MySQL/TiDB-specific')
+
+        db_name = str(connection.settings_dict.get('NAME', ''))
+        self.assertTrue(
+            db_name.startswith('test_') or db_name == ':memory:',
+            f'Refusing to mutate non-test database: {db_name}',
+        )
+
+        executor = MigrationExecutor(connection)
+        mig = executor.loader.disk_migrations[('trades', bm._MIGRATION_0016)]
+        pre_state = executor.loader.project_state([('trades', bm._MIGRATION_0015)])
+        post_state = mig.mutate_state(pre_state, preserve=True)
+        post_apps = post_state.apps
+
+        trade_model = post_apps.get_model('trades', 'Trade')
+        mistake_model = post_apps.get_model('trades', 'MistakeTag')
+        exec_model = post_apps.get_model('trades', 'TradeExecution')
+        image_model = post_apps.get_model('trades', 'TradeImage')
+        comment_model = post_apps.get_model('trades', 'TradeComment')
+        import_batch_field = trade_model._meta.get_field('import_batch')
+        mistakes_field = trade_model._meta.get_field('mistakes')
+
+        mig_0017 = '0017_backtestdataset_backtestcandle_backtestsession_and_more'
+        mig_0018 = '0018_backtestsession_current_time_and_more'
+        recorder = MigrationRecorder(connection)
+        recorder.migration_qs.filter(
+            app='trades',
+            name__in=[bm._MIGRATION_0016, mig_0017, mig_0018],
+        ).delete()
+
+        # Reproduce the exact 6 missing items reported by Render /api/health/
+        with connection.schema_editor(atomic=False) as editor:
+            editor.remove_field(trade_model, mistakes_field)
+            editor.remove_field(trade_model, import_batch_field)
+            editor.delete_model(comment_model)
+            editor.delete_model(image_model)
+            editor.delete_model(exec_model)
+            editor.delete_model(mistake_model)
+
+        try:
+            missing_before = bm.get_missing_schema(connection)
+            self.assertEqual(
+                set(missing_before),
+                {
+                    'trades_mistaketag',
+                    'trades_trade_mistakes',
+                    'trades_tradeexecution',
+                    'trades_tradeimage',
+                    'trades_tradecomment',
+                    'trades_trade.import_batch_id',
+                },
+            )
+
+            action = bm.repair_partial_trades_0016(connection)
+            self.assertEqual(action, 'reconciled_0016_t4_f2')
+            self.assertEqual(bm.get_missing_schema(connection), [])
+            self.assertTrue(
+                recorder.migration_qs.filter(app='trades', name=bm._MIGRATION_0016).exists()
+            )
+            # Second call is a safe no-op once 0016 is recorded applied
+            self.assertEqual(bm.repair_partial_trades_0016(connection), 'already_applied')
+            # Verify Trade queryset with import_batch FK + mistakes M2M executes cleanly
+            Trade = post_apps.get_model('trades', 'Trade')
+            self.assertEqual(list(Trade.objects.select_related('import_batch').prefetch_related('mistakes')), [])
+        finally:
+            if bm.get_missing_schema(connection):
+                bm.repair_partial_trades_0016(connection)
+            for name in (bm._MIGRATION_0016, mig_0017, mig_0018):
+                if not recorder.migration_qs.filter(app='trades', name=name).exists():
+                    recorder.record_applied('trades', name)

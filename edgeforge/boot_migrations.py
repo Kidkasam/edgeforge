@@ -213,8 +213,7 @@ def repair_partial_trades_0016(conn=None) -> str:
         return 'migration_not_found'
 
     pre_state = executor.loader.project_state([('trades', _MIGRATION_0015)])
-    post_state = pre_state.clone()
-    migration.mutate_state(post_state, preserve=True)
+    post_state = migration.mutate_state(pre_state, preserve=True)
     post_apps = post_state.apps
 
     from django.db import migrations as dj_migrations

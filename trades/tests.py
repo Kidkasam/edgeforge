@@ -851,5 +851,6 @@ from .security_tests import (  # noqa: E402,F401
     ApiSecurityHardeningTests,
     ArchiveDecompressionAndDownloadSecurityTests,
     DeployReadinessAndAnalyticsFallbackTests,
+    PartialTrades0016RepairTests,
     SsrfAndWebhookSecurityTests,
 )
